@@ -1,0 +1,731 @@
+import Foundation
+
+public protocol FrameSource: AnyObject {
+    func latest(after ts: Double, waitMs: Int) -> Frame?
+    /// True when the screen changed at or after `ts`; used for the NO EFFECT check.
+    func changed(since ts: Double) -> Bool
+    func markAction(at ts: Double)
+    func quietFor(ms: Int) -> Bool
+    func stop()
+}
+
+public protocol ElementSource: AnyObject {
+    func build(frame: Frame) -> ElementTable
+}
+
+public protocol ModelTransport: AnyObject {
+    func stream(_ request: ChatRequest) -> AsyncThrowingStream<CompletionEvent, Error>
+    func complete(_ request: ChatRequest) async throws -> CompletionResult
+    func cancel()
+}
+
+public protocol ActionRunner: AnyObject {
+    func run(_ action: Action, frame: Frame, table: ElementTable) async -> ActionResult
+    func releaseHeld()
+}
+
+public protocol Confirmer {
+    func confirm(_ prompt: String) async -> Bool
+}
+
+public struct AlwaysAllowConfirmer: Confirmer {
+    public init() {}
+    public func confirm(_ prompt: String) async -> Bool { true }
+}
+
+public struct AlwaysDenyConfirmer: Confirmer {
+    public init() {}
+    public func confirm(_ prompt: String) async -> Bool { false }
+}
+
+private final class StepContext {
+    let session: SessionState
+    let step: Int
+    let task: String
+    let frame: Frame
+    let table: ElementTable
+    let token: UUID
+    var request: ChatRequest
+    var model = ""
+    var usage: ChatUsage?
+    var results: [ActionResult] = []
+    var executedLines: [String] = []
+    var executedIntents: [String] = []
+    var sessionActions: [String]
+    var executedAny = false
+    var actionIndex = 0
+    var sawValidLine = false
+    var stopActions = false
+    var pendingDone: Action?
+    var terminalFail: Action?
+    var stepActionTS: Double = -1
+    var stepTouchesScreen = false
+    var stepScrolls = 0
+    var stepOtherScreenVerbs = 0
+    var textFocusActions = 0
+    var otherScreenActions = 0
+    var lastActionFrame: Frame?
+    var lastActionTS: Double
+    var stepStart: Double = 0
+    var firstEventAt: Double?
+    var firstContentAt: Double?
+    var endAt: Double = 0
+    var finishReason: String?
+    var streamFailed = false
+
+    init(session: SessionState, step: Int, task: String, frame: Frame, table: ElementTable,
+         token: UUID, request: ChatRequest, sessionActions: [String],
+         lastActionFrame: Frame?, lastActionTS: Double)
+    {
+        self.session = session
+        self.step = step
+        self.task = task
+        self.frame = frame
+        self.table = table
+        self.token = token
+        self.request = request
+        self.sessionActions = sessionActions
+        self.lastActionFrame = lastActionFrame
+        self.lastActionTS = lastActionTS
+    }
+}
+
+public final class Loop {
+    public enum Outcome: String, Sendable {
+        case done, failed, stopped, noProgress = "no_progress", exhausted
+    }
+
+    public struct TaskResult: Sendable {
+        public var outcome: Outcome
+        public var steps: Int
+        public var reason: String
+
+        public init(outcome: Outcome, steps: Int, reason: String) {
+            self.outcome = outcome
+            self.steps = steps
+            self.reason = reason
+        }
+    }
+
+    public struct Deps {
+        public var config: Config
+        public var clock: SessionClock
+        public var source: FrameSource
+        public var elements: ElementSource
+        public var transport: ModelTransport
+        public var runner: ActionRunner
+        public var confirmer: Confirmer
+        public var recorder: Recorder
+        public var caps: Set<Verb>
+        public var knownApps: Set<String>
+
+        public init(config: Config, clock: SessionClock, source: FrameSource, elements: ElementSource,
+                    transport: ModelTransport, runner: ActionRunner, confirmer: Confirmer,
+                    recorder: Recorder, caps: Set<Verb>, knownApps: Set<String>)
+        {
+            self.config = config
+            self.clock = clock
+            self.source = source
+            self.elements = elements
+            self.transport = transport
+            self.runner = runner
+            self.confirmer = confirmer
+            self.recorder = recorder
+            self.caps = caps
+            self.knownApps = knownApps
+        }
+    }
+
+    private enum ProcessOutcome {
+        case proceed
+        case stopStream
+        case finish(TaskResult)
+    }
+
+    public let deps: Deps
+    public var onEvent: ((String) -> Void)?
+
+    private var clicks: [Double] = []
+
+    public init(deps: Deps) {
+        self.deps = deps
+    }
+
+    public func run(task: String, session: SessionState) async -> TaskResult {
+        session.set(status: .running)
+        var lastActionTS: Double = -1
+        var lastSignature = ""
+        var sameCount = 0
+        let navigationHint = "可用键盘路径：cmd+↑ 回上一层文件夹，cmd+shift+g 输入路径前往，cmd+a 全选，cmd+c / cmd+v 复制粘贴。"
+        var navigationHinted = false
+        var silentSteps = 0
+        var sessionActions: [String] = []
+        var lastActionFrame: Frame?
+        var blockedDones = 0
+        var noEffectSteps = 0
+        var lastNoEffectSignature = ""
+
+        for step in 0..<deps.config.loop.maxSteps {
+            if session.status == .stopping { return TaskResult(outcome: .stopped, steps: step, reason: "stopped") }
+            if !(await waitWhilePaused(session: session, token: session.generation)) {
+                return TaskResult(outcome: .stopped, steps: step, reason: "stopped")
+            }
+            session.set(step: step)
+
+            guard let frame = deps.source.latest(after: lastActionTS, waitMs: 1000) else {
+                emit("no_frame")
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                continue
+            }
+
+            let table = deps.elements.build(frame: frame)
+            if let title = table.elements.first(where: { !$0.window.isEmpty })?.window, !title.isEmpty {
+                let tag = "当前窗口：\(title)"
+                if !session.notes.contains(tag) { prepend(tag, to: session) }
+            }
+            let token = session.generation
+            let baseRequest = PromptBuilder.stepRequest(
+                task: task,
+                caps: deps.caps.map(\.rawValue).sorted(),
+                elements: table.wireLines,
+                history: session.history,
+                notes: session.notes,
+                image: frame.jpeg,
+                prompt: deps.config.prompt)
+            let ctx = StepContext(session: session, step: step, task: task, frame: frame,
+                                  table: table, token: token, request: baseRequest,
+                                  sessionActions: sessionActions, lastActionFrame: lastActionFrame,
+                                  lastActionTS: lastActionTS)
+            ctx.stepStart = deps.clock.now()
+            emit("step \(step) frame \(frame.id) elements \(table.elements.count)")
+
+            var isRetry = false
+            while true {
+                var attemptRequest = baseRequest
+                if isRetry { attemptRequest.temperature = 0 }
+                ctx.request = attemptRequest
+                var lineBuffer = CompletionLineBuffer()
+                ctx.finishReason = nil
+
+                do {
+                    eventLoop: for try await event in deps.transport.stream(attemptRequest) {
+                        if !session.isCurrent(token) {
+                            deps.transport.cancel()
+                            return TaskResult(outcome: .stopped, steps: step, reason: "stopped")
+                        }
+                        let now = deps.clock.now()
+                        if ctx.firstEventAt == nil { ctx.firstEventAt = now }
+                        switch event {
+                        case .model(let name):
+                            if !name.isEmpty { ctx.model = name }
+                        case .usage(let usage):
+                            ctx.usage = usage
+                        case .finish(let reason):
+                            ctx.finishReason = reason
+                        case .content(let text):
+                            if ctx.firstContentAt == nil { ctx.firstContentAt = now }
+                            for line in lineBuffer.feed(text) {
+                                let outcome = await handleLine(line, context: ctx)
+                                switch outcome {
+                                case .proceed:
+                                    break
+                                case .stopStream:
+                                    ctx.stopActions = true
+                                    break eventLoop
+                                case .finish(let result):
+                                    deps.transport.cancel()
+                                    return result
+                                }
+                            }
+                            if ctx.stopActions { break eventLoop }
+                        case .error(let payload):
+                            throw InferenceError.stream(payload)
+                        case .done:
+                            break eventLoop
+                        }
+                        if ctx.stopActions { break eventLoop }
+                    }
+                } catch {
+                    emit("stream error: \(error)")
+                    session.append(history: HistoryItem(a: "", r: "FAILED: stream_error"))
+                    ctx.streamFailed = true
+                    if ctx.executedAny {
+                        try? await Task.sleep(nanoseconds: 200_000_000)
+                    }
+                }
+
+                if !ctx.stopActions, ctx.pendingDone == nil, ctx.terminalFail == nil, !ctx.streamFailed {
+                    let tail = lineBuffer.finish(finishReason: ctx.finishReason)
+                    for line in tail {
+                        let outcome = await handleLine(line, context: ctx)
+                        switch outcome {
+                        case .proceed:
+                            break
+                        case .stopStream:
+                            ctx.stopActions = true
+                        case .finish(let result):
+                            deps.transport.cancel()
+                            return result
+                        }
+                        if ctx.stopActions { break }
+                    }
+                }
+                ctx.endAt = deps.clock.now()
+                if ctx.firstContentAt == nil { ctx.firstContentAt = ctx.endAt }
+
+                if !ctx.sawValidLine, !ctx.executedAny, !ctx.stopActions,
+                   ctx.pendingDone == nil, ctx.terminalFail == nil, !ctx.streamFailed, !isRetry
+                {
+                    isRetry = true
+                    emit("empty reply: retrying with temperature 0")
+                    continue
+                }
+                break
+            }
+
+            lastActionFrame = ctx.lastActionFrame
+            lastActionTS = ctx.lastActionTS
+            sessionActions = ctx.sessionActions
+
+            if let done = ctx.pendingDone {
+                var rejected = false
+                if deps.config.loop.verifyBeforeDone {
+                    deps.source.markAction(at: deps.clock.now())
+                    let after = deps.source.latest(after: deps.clock.now(), waitMs: 800) ?? frame
+                    let before = ctx.lastActionFrame ?? frame
+                    let actions = ctx.sessionActions.isEmpty
+                        ? ctx.executedLines
+                        : Array(ctx.sessionActions.suffix(24))
+                    var verdict: VerifyVerdict?
+                    let request = PromptBuilder.verifyRequest(
+                        task: task, actions: actions, before: before.jpeg, after: after.jpeg,
+                        maxTokens: deps.config.prompt.verifyMaxTokens)
+                    do {
+                        let response = try await deps.transport.complete(request)
+                        verdict = VerifyParser.parse(response.text)
+                        switch verdict {
+                        case .none:
+                            emit("verify skipped: no verdict")
+                        case .some(.ok(_)):
+                            emit("verify ok")
+                        case .some(.reject(let reason)):
+                            emit("verify failed: \(reason)")
+                        case .some(.unknown(_)):
+                            emit("verify skipped: no verdict")
+                        }
+                    } catch {
+                        emit("verify error: \(error)")
+                        emit("verify skipped: request failed")
+                        verdict = nil
+                    }
+                    if case .reject(let reason)? = verdict {
+                        session.append(history: HistoryItem(a: historyAction(done, table: table),
+                                                            r: "FAILED: verify_failed"))
+                        prepend("验证驳回：\(reason)。请执行未完成的下一步动作，不要再次输出 done；确实无法继续时才输出 fail", to: session)
+                        rejected = true
+                        blockedDones += 1
+                        if blockedDones >= deps.config.loop.noProgressLimit {
+                            record(session: session, step: step, task: task, frame: frame, table: table,
+                                   lines: ctx.executedLines, results: ctx.results, model: ctx.model,
+                                   request: ctx.request, timing: makeTiming(ctx), usage: ctx.usage)
+                            session.set(status: .failed)
+                            return TaskResult(outcome: .failed, steps: step + 1,
+                                              reason: "verification rejected done \(blockedDones) times")
+                        }
+                    }
+                }
+                if !rejected {
+                    let result = ActionResult(actionID: actionID(session, step, ctx.actionIndex),
+                                              status: "ok", via: "noop", ms: 0)
+                    ctx.results.append(result)
+                    record(session: session, step: step, task: task, frame: frame, table: table,
+                           lines: ctx.executedLines + [done.line], results: ctx.results,
+                           model: ctx.model, request: ctx.request, timing: makeTiming(ctx),
+                           usage: ctx.usage)
+                    session.set(status: .done)
+                    return TaskResult(outcome: .done, steps: step + 1, reason: done.text ?? "")
+                }
+            }
+
+            let timing = makeTiming(ctx)
+            record(session: session, step: step, task: task, frame: frame, table: table,
+                   lines: ctx.executedLines, results: ctx.results, model: ctx.model,
+                   request: ctx.request, timing: timing, usage: ctx.usage)
+
+            if let fail = ctx.terminalFail {
+                session.set(status: .failed)
+                return TaskResult(outcome: .failed, steps: step + 1, reason: fail.text ?? "")
+            }
+
+            await settle(since: ctx.stepActionTS)
+
+            let focusesTextOnly = ctx.textFocusActions > 0 && ctx.otherScreenActions == 0
+            if focusesTextOnly {
+                noEffectSteps = 0
+                lastNoEffectSignature = ""
+            } else if ctx.executedAny, ctx.stepTouchesScreen, ctx.stepActionTS >= 0 {
+                var hasEffect = deps.source.changed(since: ctx.stepActionTS)
+                if ctx.stepScrolls > 0, ctx.stepOtherScreenVerbs == 0, !table.elements.isEmpty {
+                    // Dynamic pages (carousels, timers) change pixels without
+                    // moving; judge a scroll-only step by element layout instead.
+                    let post = deps.source.latest(after: ctx.stepActionTS, waitMs: 50) ?? frame
+                    let afterTable = deps.elements.build(frame: post)
+                    if !afterTable.elements.isEmpty {
+                        hasEffect = viewportSignature(afterTable) != viewportSignature(table)
+                    }
+                }
+                if hasEffect {
+                    noEffectSteps = 0
+                    lastNoEffectSignature = ""
+                } else if session.history.last?.r == "ok" {
+                    // Only a successful action can be judged "no effect"; a failed
+                    // one already carries its own reason.
+                    session.annotateLastHistory("NO EFFECT: screen did not change")
+                    emit("no_effect: screen did not change")
+                    if !navigationHinted {
+                        navigationHinted = true
+                        prepend(navigationHint, to: session)
+                        emit("hint: keyboard navigation")
+                    }
+                    let signature = ctx.executedIntents.joined(separator: "|")
+                    if signature == lastNoEffectSignature {
+                        noEffectSteps += 1
+                    } else {
+                        lastNoEffectSignature = signature
+                        noEffectSteps = 1
+                    }
+                    if noEffectSteps >= deps.config.loop.noProgressLimit {
+                        emit("no_progress: same actions had no effect \(noEffectSteps)x")
+                        session.set(status: .failed)
+                        return TaskResult(outcome: .noProgress, steps: step + 1,
+                                          reason: "same actions had no effect \(noEffectSteps) times")
+                    }
+                }
+            }
+
+            if ctx.sawValidLine {
+                silentSteps = 0
+            } else {
+                silentSteps += 1
+            }
+            if silentSteps >= deps.config.loop.noProgressLimit {
+                emit("no_progress: model returned no actions")
+                session.set(status: .failed)
+                return TaskResult(outcome: .noProgress, steps: step + 1, reason: "model returned no actions")
+            }
+
+            // Repeats are judged on the intent, not the literal line: element
+            // numbers and coordinates are renumbered every frame, so the same
+            // attempt at "type into the Name field" would otherwise look new
+            // on every step and the guard would never fire.
+            let signature = ctx.executedIntents.joined(separator: "|")
+            if signature.isEmpty {
+                sameCount = 0
+                lastSignature = ""
+            } else if signature == lastSignature {
+                sameCount += 1
+            } else {
+                sameCount = 1
+                lastSignature = signature
+            }
+            if sameCount == deps.config.loop.noProgressLimit {
+                let hint = "同一组动作已连续 \(sameCount) 次重复且界面没有进展：换一种做法；导航可用键盘，cmd+↑ 回上一层，cmd+shift+g 前往文件夹。"
+                prepend(hint, to: session)
+                emit("repeat note: \(sameCount)x \(signature)")
+            }
+            if sameCount >= deps.config.loop.noProgressLimit * 2 {
+                emit("no_progress: repeated actions")
+                session.set(status: .failed)
+                return TaskResult(outcome: .noProgress, steps: step + 1, reason: "repeated actions")
+            }
+
+            if !navigationHinted, step + 1 >= max(2, deps.config.loop.maxSteps / 2) {
+                navigationHinted = true
+                prepend(navigationHint, to: session)
+                emit("hint: keyboard navigation")
+            }
+        }
+
+        session.set(status: .failed)
+        return TaskResult(outcome: .exhausted, steps: deps.config.loop.maxSteps, reason: "step budget exhausted")
+    }
+
+    public func stop() {
+        deps.transport.cancel()
+        deps.runner.releaseHeld()
+        deps.source.stop()
+    }
+
+    private func handleLine(_ line: String, context ctx: StepContext) async -> ProcessOutcome {
+        if ctx.stopActions { return .stopStream }
+        let parsed = LineParser.parse(line)
+        guard case .success(let action) = parsed else {
+            var detail = "unparsable"
+            if case .failure(let e) = parsed { detail = e.description }
+            emit("parse_error: \(line)")
+            ctx.session.append(history: HistoryItem(a: line, r: "parse_error: \(detail)"))
+            return .proceed
+        }
+        ctx.sawValidLine = true
+        if let n = action.elementNumber, ctx.table.resolve(n) == nil {
+            emit("stale_target: #\(n)")
+            ctx.session.append(history: HistoryItem(a: action.line, r: "FAILED: stale_target"))
+            prepend("元素 #\(n) 不在当前元素表中：只能使用 [elements] 里列出的编号，或改用 click x y 按截图坐标点击。",
+                    to: ctx.session)
+            ctx.stopActions = true
+            return .stopStream
+        }
+        if case .failure(let why) = LineParser.validate(
+            action, caps: deps.caps, imageWidth: ctx.frame.width, imageHeight: ctx.frame.height)
+        {
+            emit("invalid: \(why)")
+            ctx.session.append(history: HistoryItem(a: action.line, r: "FAILED: \(why)"))
+            return .proceed
+        }
+        if !ctx.session.isCurrent(ctx.token) || ctx.session.status == .stopping {
+            deps.transport.cancel()
+            return .finish(TaskResult(outcome: .stopped, steps: ctx.step, reason: "stopped"))
+        }
+        let gate = makeGate(table: ctx.table, frame: ctx.frame, executed: ctx.actionIndex)
+        switch SafetyGate.check(action, gate) {
+        case .deny(let why):
+            emit("denied: \(action.line) (\(why))")
+            ctx.results.append(ActionResult(actionID: actionID(ctx.session, ctx.step, ctx.actionIndex),
+                                            status: "denied", error: why, via: "none", ms: 0))
+            ctx.session.append(history: HistoryItem(a: historyAction(action, table: ctx.table),
+                                                    r: "DENIED: \(why)"))
+            return .proceed
+        case .confirm(let prompt):
+            ctx.session.set(status: .waitingConfirm)
+            let ok = await deps.confirmer.confirm(prompt)
+            if !ctx.session.isCurrent(ctx.token) || ctx.session.status == .stopping {
+                deps.transport.cancel()
+                return .finish(TaskResult(outcome: .stopped, steps: ctx.step, reason: "stopped"))
+            }
+            ctx.session.set(status: .running)
+            if !ok {
+                emit("declined: \(action.line)")
+                ctx.results.append(ActionResult(actionID: actionID(ctx.session, ctx.step, ctx.actionIndex),
+                                                status: "denied", error: "declined", via: "none", ms: 0))
+                ctx.session.append(history: HistoryItem(a: historyAction(action, table: ctx.table),
+                                                        r: "DECLINED"))
+                return .proceed
+            }
+        case .allow:
+            break
+        }
+
+        if action.verb == .done {
+            ctx.pendingDone = action
+            ctx.stopActions = true
+            return .stopStream
+        }
+
+        if ctx.session.status == .paused {
+            let alive = await waitWhilePaused(session: ctx.session, token: ctx.token)
+            if !alive {
+                deps.transport.cancel()
+                return .finish(TaskResult(outcome: .stopped, steps: ctx.step, reason: "stopped"))
+            }
+            emit("resumed: abandoning the rest of step \(ctx.step)")
+            ctx.stopActions = true
+            return .stopStream
+        }
+
+        let started = deps.clock.now()
+        ctx.lastActionFrame = ctx.frame
+        let result = await deps.runner.run(action, frame: ctx.frame, table: ctx.table)
+        var stamped = result
+        stamped.actionID = actionID(ctx.session, ctx.step, ctx.actionIndex)
+        stamped.ms = Int(deps.clock.ms(since: started))
+        ctx.results.append(stamped)
+        ctx.executedAny = true
+        if action.changesScreen, ctx.stepActionTS < 0 { ctx.stepActionTS = started }
+        let isTextFocus: Bool = {
+            guard let n = action.elementNumber, let e = ctx.table.resolve(n) else { return false }
+            return ElementRole.textRoles.contains(e.role)
+                && (action.verb == .click || action.verb == .double || action.verb == .focus)
+        }()
+        if isTextFocus { ctx.textFocusActions += 1 }
+        else if action.changesScreen { ctx.otherScreenActions += 1 }
+        if action.changesScreen {
+            ctx.stepTouchesScreen = true
+            if action.verb == .scroll { ctx.stepScrolls += 1 } else { ctx.stepOtherScreenVerbs += 1 }
+        }
+        ctx.executedLines.append(action.line)
+        ctx.executedIntents.append(intentSignature(action, table: ctx.table))
+        ctx.sessionActions.append(action.line)
+        ctx.actionIndex += 1
+        let now = deps.clock.now()
+        ctx.lastActionTS = now
+        deps.source.markAction(at: now)
+
+        if action.verb == .click || action.verb == .double || action.verb == .right {
+            clicks.append(now)
+            clicks.removeAll { now - $0 > 1 }
+        }
+
+        if action.verb == .say, let text = action.text {
+            ctx.session.set(notes: text)
+            emit("note: \(text)")
+        }
+
+        let summary = result.error.map { "FAILED: \($0)" } ?? "ok"
+        ctx.session.append(history: HistoryItem(a: historyAction(action, table: ctx.table), r: summary))
+        emit("act \(action.line) -> \(result.error ?? "ok")")
+        if let err = result.error, err.hasPrefix("element_disabled") {
+            prepend("该元素当前不可用：换一个元素；导航可用键盘，cmd+↑ 回上一层，cmd+shift+g 前往文件夹。",
+                    to: ctx.session)
+        }
+
+        if result.error == "stale_target" {
+            ctx.stopActions = true
+            return .stopStream
+        }
+        if action.verb == .fail {
+            ctx.terminalFail = action
+            ctx.stopActions = true
+            return .stopStream
+        }
+        if action.endsStep {
+            ctx.stopActions = true
+            return .stopStream
+        }
+        if ctx.actionIndex >= deps.config.loop.maxActionsPerStep {
+            ctx.stopActions = true
+            return .stopStream
+        }
+        return .proceed
+    }
+
+    private func makeTiming(_ ctx: StepContext) -> StepRecord.Timing {
+        let end = ctx.endAt > 0 ? ctx.endAt : deps.clock.now()
+        let upload = ctx.firstEventAt.map { max(0, Int(($0 - ctx.stepStart) * 1000)) } ?? 0
+        let ttft = ctx.firstContentAt.map { max(0, Int(($0 - ctx.stepStart) * 1000)) } ?? 0
+        let firstContent = ctx.firstContentAt ?? end
+        let decode = max(0, Int((end - firstContent) * 1000))
+        return StepRecord.Timing(captureMS: 0, uploadMS: upload, ttftMS: ttft,
+                                 decodeMS: decode, settleMS: 0)
+    }
+
+    private func waitWhilePaused(session: SessionState, token: UUID) async -> Bool {
+        while session.status == .paused {
+            if !session.isCurrent(token) { return false }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return true
+    }
+
+    private func settle(since actionTS: Double) async {
+        let now = deps.clock.now()
+        let start = actionTS >= 0 ? actionTS : now
+        let quiet = Double(deps.config.capture.settleQuietMS) / 1000
+        let deadline = now + Double(deps.config.capture.settleMaxMS) / 1000
+        while deps.clock.now() < deadline {
+            if deps.clock.now() - start >= quiet,
+               deps.source.quietFor(ms: deps.config.capture.settleQuietMS) { return }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+    }
+
+    /// Coarse viewport identity: role, label, value and rounded center of every
+    /// element. Ignores dynamic pixels that do not move or replace controls.
+    private func viewportSignature(_ table: ElementTable) -> String {
+        table.elements.map { e in
+            let x = Int((e.center.first ?? 0).rounded())
+            let y = Int((e.center.dropFirst().first ?? 0).rounded())
+            return "\(e.role)|\(e.label)|\(e.value)|\(x),\(y)"
+        }.joined(separator: "\n")
+    }
+
+    /// Coarse identity of an attempt: verb, the element's role and label, keys
+    /// and text. Element numbers and pixel coordinates are left out on purpose.
+    /// Scroll identity is its dy, so different targets with the same direction
+    /// still count as one repeated attempt.
+    private func intentSignature(_ action: Action, table: ElementTable) -> String {
+        if action.verb == .scroll {
+            return "scroll dy=\(action.dy ?? 0)"
+        }
+        var parts = [action.verb.rawValue]
+        if let n = action.elementNumber, let e = table.resolve(n) {
+            let name = e.label.isEmpty ? String(e.value.prefix(40)) : e.label
+            parts.append("\(e.role)|\(name)")
+        }
+        if let keys = action.keys, !keys.isEmpty {
+            parts.append(keys.joined(separator: "+"))
+        }
+        if let text = action.text, !text.isEmpty {
+            parts.append(String(text.prefix(40)))
+        }
+        return parts.joined(separator: " ")
+    }
+
+    /// Puts a hint in front of the notes so it survives the 800-char cap and
+    /// stays visible even when the model sent its own note.
+    private func prepend(_ hint: String, to session: SessionState) {
+        let base = session.notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        session.set(notes: base.isEmpty ? hint : hint + "；" + base)
+    }
+
+    private func makeGate(table: ElementTable, frame: Frame, executed: Int) -> GateContext {
+        GateContext(
+            caps: deps.caps,
+            imageWidth: frame.width,
+            imageHeight: frame.height,
+            actionsThisStep: executed,
+            maxActionsPerStep: deps.config.loop.maxActionsPerStep,
+            secureNumbers: table.secureNumbers,
+            knownApps: deps.knownApps,
+            clicksLastSecond: clicks.count,
+            maxClicksPerSecond: deps.config.gate.maxClicksPerSec,
+            confirmOverrides: deps.config.gate.confirm
+        )
+    }
+
+    /// Canonical line plus the element it resolved to, so the next prompt can
+    /// tell a click on "保存" from a click on a bare coordinate.
+    private func historyAction(_ action: Action, table: ElementTable) -> String {
+        guard let n = action.elementNumber, let e = table.resolve(n) else { return action.line }
+        var tag = e.role
+        if !e.label.isEmpty {
+            tag += " \"\(e.label.replacingOccurrences(of: "\"", with: "\\\""))\""
+        }
+        tag += " @\(Int(e.center[0].rounded())),\(Int(e.center[1].rounded()))"
+        return "\(action.line) [\(tag)]"
+    }
+
+    private func actionID(_ session: SessionState, _ step: Int, _ index: Int) -> String {
+        let digest = FrameHash.of(Data("\(session.id):\(step):\(index)".utf8))
+        return String(digest.prefix(12))
+    }
+
+    private func record(session: SessionState, step: Int, task: String, frame: Frame, table: ElementTable,
+                        lines: [String], results: [ActionResult], model: String, request: ChatRequest,
+                        timing: StepRecord.Timing, usage: ChatUsage?)
+    {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let digest = (try? encoder.encode(request)).map { FrameHash.of($0) } ?? ""
+        let record = StepRecord(
+            ts: Int(deps.clock.now() * 1000),
+            session: session.id,
+            step: step,
+            task: task,
+            frame: StepRecord.FrameRef(id: frame.id, seq: frame.seq, ts: Int(frame.ts * 1000), hash: frame.hash),
+            table: StepRecord.TableRef(id: table.id, n: table.elements.count),
+            promptDigest: digest,
+            model: model,
+            raw: lines.joined(separator: "\n"),
+            actions: lines,
+            results: results,
+            timing: timing,
+            usage: usage
+        )
+        deps.recorder.append(record)
+        deps.recorder.save(frame: frame, elements: table.wireLines)
+    }
+
+    private func emit(_ line: String) {
+        onEvent?(line)
+    }
+}

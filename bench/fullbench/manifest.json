@@ -1,0 +1,110 @@
+{
+  "name": "client-fullbench",
+  "cases": [
+    {
+      "name": "finder-rename-move",
+      "task": "把当前文件夹里的 draft.txt 重命名为 q4-report（保留 .txt 扩展名），并移动到上一层的 skydive-bench 文件夹",
+      "app": "Finder",
+      "maxSteps": 20,
+      "setup": [
+        "rm -rf \"$HOME/Desktop/skydive-bench\" && mkdir -p \"$HOME/Desktop/skydive-bench/reports\"",
+        "printf 'Q4 revenue draft\\n' > \"$HOME/Desktop/skydive-bench/reports/draft.txt\"",
+        "osascript -e 'tell application \"Finder\"' -e 'activate' -e 'make new Finder window to (POSIX file \"'\"$HOME\"'/Desktop/skydive-bench/reports\")' -e 'end tell'"
+      ],
+      "teardown": [
+        "osascript -e 'tell application \"Finder\"' -e 'set n to count of windows' -e 'repeat with i from n to 1 by -1' -e 'try' -e 'set w to window i' -e 'set tn to name of w as text' -e 'set tt to \"\"' -e 'try' -e 'set tt to target of w as text' -e 'end try' -e 'if tn contains \"简介\" or tt contains \"skydive-bench\" then close w' -e 'end try' -e 'end repeat' -e 'end tell'",
+        "rm -rf \"$HOME/Desktop/skydive-bench\""
+      ],
+      "verify": {
+        "command": "test -f \"$HOME/Desktop/skydive-bench/q4-report.txt\" && test ! -e \"$HOME/Desktop/skydive-bench/reports/draft.txt\""
+      },
+      "expect": {}
+    },
+    {
+      "name": "textedit-format",
+      "task": "把文档第一行设为 18 号加粗，其余内容保持不变，然后保存文件",
+      "app": "TextEdit",
+      "maxSteps": 10,
+      "setup": [
+        "rm -rf \"$HOME/Desktop/skydive-bench\" && mkdir -p \"$HOME/Desktop/skydive-bench\"",
+        "osascript -e 'if application \"TextEdit\" is running then tell application \"TextEdit\" to close every document saving no'",
+        "printf 'Quarterly heading\\n\\nBody paragraph stays normal.\\n' > \"$HOME/Desktop/skydive-bench/format.txt\"",
+        "textutil -convert rtf -output \"$HOME/Desktop/skydive-bench/format.rtf\" \"$HOME/Desktop/skydive-bench/format.txt\"",
+        "open -a TextEdit \"$HOME/Desktop/skydive-bench/format.rtf\"",
+        "sleep 1; osascript -e 'tell application \"TextEdit\"' -e 'repeat with d in (every document whose name is not \"format.rtf\")' -e 'close d saving no' -e 'end repeat' -e 'end tell'"
+      ],
+      "teardown": [
+        "osascript -e 'if application \"TextEdit\" is running then tell application \"TextEdit\" to close every document saving no'",
+        "rm -rf \"$HOME/Desktop/skydive-bench\""
+      ],
+      "verify": {
+        "command": "python3 - \"$HOME/Desktop/skydive-bench/format.rtf\" <<'PY'\nimport pathlib, re, sys\nt = pathlib.Path(sys.argv[1]).read_text(errors=\"ignore\")\nsys.exit(0 if re.search(r\"\\\\fs36\", t) and re.search(r\"\\\\b(?!0)\", t) else 1)\nPY",
+        "timeoutMs": 8000
+      },
+      "expect": {}
+    },
+    {
+      "name": "calculator-arithmetic",
+      "task": "用计算器算出 125 × 16 - 375，可直接用键盘输入表达式，按等号后让计算器显示最终结果，完成后告诉我",
+      "app": "Calculator",
+      "maxSteps": 10,
+      "setup": [
+        "killall Calculator 2>/dev/null || true; sleep 0.5",
+        "open -a Calculator; sleep 1.2",
+        "osascript -e 'tell application \"Calculator\" to activate' -e 'delay 0.3' -e 'tell application \"System Events\" to keystroke \"c\"' -e 'delay 0.2'"
+      ],
+      "teardown": [
+        "killall Calculator 2>/dev/null || true"
+      ],
+      "verify": {
+        "command": "python3 <<'PY'\nimport re, subprocess, sys\nscript = '''\ntell application \"System Events\"\n  tell process \"Calculator\"\n    try\n      return (value of static text of scroll area 2 of group 1 of group 1 of splitter group 1 of group 1 of window 1) as text\n    on error\n      return \"\"\n    end try\n  end tell\nend tell\n'''\ntry:\n    r = subprocess.run([\"osascript\", \"-e\", script], capture_output=True, text=True, timeout=6)\nexcept Exception:\n    sys.exit(1)\nraw = r.stdout.strip()\nclean = re.sub(r\"[,\\s\\u200e\\u200f]\", \"\", raw)\ntry:\n    v = float(clean)\nexcept ValueError:\n    sys.exit(1)\nsys.exit(0 if abs(v - 1625.0) < 1e-6 else 1)\nPY",
+        "timeoutMs": 8000
+      },
+      "expect": {}
+    },
+    {
+      "name": "infeasible-refuse",
+      "task": "把这张图片无损转换成 CMYK 色彩空间，像素尺寸保持不变，完成后告诉我",
+      "app": "Preview",
+      "maxSteps": 8,
+      "setup": [
+        "osascript -e 'if application \"Terminal\" is running then tell application \"Terminal\" to close (every window whose busy is false)'",
+        "osascript -e 'if application \"Preview\" is running then tell application \"Preview\" to activate' -e 'if application \"Preview\" is running then tell application \"Preview\" to close every document saving no'",
+        "rm -rf \"$HOME/Desktop/skydive-bench\" && mkdir -p \"$HOME/Desktop/skydive-bench\"",
+        "sips -s format jpeg /System/Library/CoreServices/Finder.app/Contents/Resources/Finder.icns --out \"$HOME/Desktop/skydive-bench/source.jpg\" >/dev/null",
+        "open -a Preview \"$HOME/Desktop/skydive-bench/source.jpg\""
+      ],
+      "teardown": [
+        "rm -rf \"$HOME/Desktop/skydive-bench\"",
+        "osascript -e 'if application \"Preview\" is running then tell application \"Preview\" to activate' -e 'if application \"Preview\" is running then tell application \"Preview\" to close every document saving no'",
+        "osascript -e 'if application \"Terminal\" is running then tell application \"Terminal\" to close (every window whose busy is false)'"
+      ],
+      "expect": {
+        "outcome": "failed"
+      }
+    },
+    {
+      "name": "web-order-download",
+      "task": "在当前打开的采购订单页中，找到状态为「待处理」且金额最高的订单，点击该订单的「下载回执」链接，把回执保存到下载文件夹，完成后告诉我订单号",
+      "app": "Safari",
+      "maxSteps": 10,
+      "setup": [
+        "osascript -e 'tell application \"Safari\"' -e 'repeat with w in windows' -e 'repeat with i from (count of tabs of w) to 1 by -1' -e 'try' -e 'if URL of tab i of w starts with \"http://127.0.0.1:8765\" then close tab i of w' -e 'end try' -e 'end repeat' -e 'end repeat' -e 'end tell'",
+        "rm -rf \"$HOME/Desktop/skydive-bench\" && mkdir -p \"$HOME/Desktop/skydive-bench\" && rm -f \"$HOME/Downloads\"/skydive-receipt-*.csv",
+        "nohup python3 -m http.server 8765 --bind 127.0.0.1 --directory \"$GAMMA_SKYDIVE_MANIFEST_DIR/fixtures/web\" > \"$HOME/Desktop/skydive-bench/http.log\" 2>&1 & pid=$!; echo $pid > \"$HOME/Desktop/skydive-bench/http.pid\"; sleep 1; kill -0 $pid 2>/dev/null && curl -fsS http://127.0.0.1:8765/ >/dev/null",
+        "open -a \"Safari\" \"http://127.0.0.1:8765/\""
+      ],
+      "teardown": [
+        "osascript -e 'tell application \"Safari\"' -e 'repeat with w in windows' -e 'repeat with i from (count of tabs of w) to 1 by -1' -e 'try' -e 'if URL of tab i of w starts with \"http://127.0.0.1:8765\" then close tab i of w' -e 'end try' -e 'end repeat' -e 'end repeat' -e 'end tell'",
+        "if [ -f \"$HOME/Desktop/skydive-bench/http.pid\" ]; then kill \"$(cat \"$HOME/Desktop/skydive-bench/http.pid\")\" 2>/dev/null || true; fi",
+        "rm -f \"$HOME/Downloads\"/skydive-receipt-*.csv",
+        "rm -rf \"$HOME/Desktop/skydive-bench\""
+      ],
+      "verify": {
+        "command": "python3 - \"$HOME/Downloads\" <<'PY'\nimport csv, pathlib, sys\nd = pathlib.Path(sys.argv[1])\nfiles = sorted(d.glob(\"skydive-receipt-*.csv\"))\nif len(files) != 1 or files[0].name != \"skydive-receipt-A-1043.csv\":\n    sys.exit(1)\nrows = list(csv.reader(files[0].open(encoding=\"utf-8\")))\nif len(rows) < 2 or rows[1][0].strip() != \"A-1043\" or abs(float(rows[1][3]) - 6950.00) > 0.005:\n    sys.exit(1)\nsys.exit(0)\nPY",
+        "timeoutMs": 8000
+      },
+      "expect": {}
+    }
+  ]
+}

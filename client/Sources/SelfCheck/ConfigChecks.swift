@@ -1,0 +1,131 @@
+import Foundation
+import GammaSkydiveCore
+
+func configChecks() {
+    let c = Config()
+    check.expectEqual(c.capture.maxFPS, 4, "max_fps")
+    check.expectEqual(c.capture.changeThreshold, 6, "change_threshold")
+    check.expectEqual(c.capture.heartbeatS, 1, "heartbeat_s")
+    check.expectEqual(c.capture.ringSize, 64, "ring_size")
+    check.expectEqual(c.capture.maxEdge, 1280, "max_edge")
+    check.expectEqual(c.capture.settleQuietMS, 250, "settle_quiet_ms")
+    check.expectEqual(c.capture.settleMaxMS, 1500, "settle_max_ms")
+    check.expectEqual(c.image.format, "jpeg", "image format")
+    check.expectEqual(c.image.quality, 70, "image quality")
+    check.expectEqual(c.ax.maxElements, 120, "max_elements")
+    check.expectEqual(c.ax.maxNodes, 4000, "max_nodes")
+    check.expectEqual(c.ax.budgetMS, 800, "budget_ms")
+    check.expectEqual(c.ax.noControlsTTLMS, 5000, "no_controls_ttl_ms")
+    check.expectEqual(c.input.mode, "dry_run", "input mode")
+    check.expectEqual(c.input.axTypeSettleMS, 200, "ax settle")
+    check.expectEqual(c.input.clickHoverMS, 0, "click hover")
+    check.expectEqual(c.input.clickHoldMS, 0, "click hold")
+    check.expectEqual(c.gate.staleMS, 1500, "stale_ms")
+    check.expectEqual(c.gate.pointerTolerance, "standard", "pointer tolerance")
+    check.expectEqual(c.gate.maxClicksPerSec, 4, "clicks per sec")
+    check.expectEqual(c.transport.baseURL, "http://10.10.10.1:8080", "base url")
+    check.expectEqual(c.transport.timeoutMS, 30000, "timeout")
+    check.expectEqual(c.transport.retries, 3, "retries")
+    check.expectEqual(c.prompt.temperature, 0.1, "prompt temperature")
+    check.expectEqual(c.prompt.topP, 0.9, "prompt top_p")
+    check.expectEqual(c.prompt.maxTokens, 512, "prompt max_tokens")
+    check.expectEqual(c.prompt.maxElements, 120, "prompt max_elements")
+    check.expectEqual(c.prompt.historyLimit, 8, "prompt history_limit")
+    check.expectEqual(c.prompt.verifyMaxTokens, 64, "prompt verify_max_tokens")
+    check.expectEqual(c.loop.maxSteps, 40, "max steps")
+    check.expectEqual(c.loop.maxActionsPerStep, 3, "max actions")
+    check.expect(c.loop.verifyBeforeDone, "verify before done")
+    check.expectEqual(c.log.dir, "~/.gamma-skydive/sessions", "log dir")
+    check.expectEqual(c.log.retainDays, 7, "retain days")
+    check.expectNoThrow(try c.validate(), "defaults validate")
+
+    let partial = Data(#"{"capture":{"max_fps":2},"input":{"mode":"drive"}}"#.utf8)
+    if let parsed = try? Config.decode(partial) {
+        check.expectEqual(parsed.capture.maxFPS, 2, "override fps")
+        check.expectEqual(parsed.capture.maxEdge, 1280, "default kept")
+        check.expectEqual(parsed.input.mode, "drive", "override mode")
+        check.expectEqual(parsed.image.quality, 70, "default quality")
+    } else {
+        check.expect(false, "partial config rejected")
+    }
+
+    if let error = check.expectThrows("unknown section", { try Config.decode(Data(#"{"telemetry":{}}"#.utf8)) }) {
+        check.expectEqual(error as? ConfigError, ConfigError.unknownKey("telemetry"), "unknown section error")
+    }
+    if let error = check.expectThrows("unknown key", { try Config.decode(Data(#"{"capture":{"fps":4}}"#.utf8)) }) {
+        check.expectEqual(error as? ConfigError, ConfigError.unknownKey("capture.fps"), "unknown key error")
+    }
+    if let error = check.expectThrows("invalid value", { try Config.decode(Data(#"{"capture":{"max_fps":20}}"#.utf8)) }) {
+        check.expectEqual(error as? ConfigError, ConfigError.invalidValue("capture.max_fps"), "invalid max_fps")
+    }
+    if let error = check.expectThrows("invalid mode", { try Config.decode(Data(#"{"input":{"mode":"background"}}"#.utf8)) }) {
+        check.expectEqual(error as? ConfigError, ConfigError.invalidValue("input.mode"), "invalid mode")
+    }
+    if let error = check.expectThrows("invalid hover", { try Config.decode(Data(#"{"input":{"click_hover_ms":5000}}"#.utf8)) }) {
+        check.expectEqual(error as? ConfigError, ConfigError.invalidValue("input.click_hover_ms"),
+                          "invalid hover")
+    }
+    if let error = check.expectThrows("invalid ttl", { try Config.decode(Data(#"{"ax":{"no_controls_ttl_ms":-1}}"#.utf8)) }) {
+        check.expectEqual(error as? ConfigError, ConfigError.invalidValue("ax.no_controls_ttl_ms"),
+                          "invalid ttl")
+    }
+    _ = check.expectThrows("missing explicit file", { try Config.load(path: "/nonexistent/gamma-skydive/config.json") })
+    check.expectNoThrow(try Config.load(path: nil), "implicit load")
+    _ = check.expectThrows("array top level", { try Config.decode(Data("[]".utf8)) })
+
+    let overrides = Data(#"{"gate":{"confirm":{"drag":false}}}"#.utf8)
+    if let parsed = try? Config.decode(overrides) {
+        check.expectEqual(parsed.gate.confirm["drag"], false, "confirm override")
+    } else {
+        check.expect(false, "confirm override rejected")
+    }
+
+    let promptOverride = Data(#"{"prompt":{"temperature":0,"max_elements":40,"history_limit":4},"transport":{"retries":5}}"#.utf8)
+    if let parsed = try? Config.decode(promptOverride) {
+        check.expectEqual(parsed.prompt.temperature, 0, "prompt override temperature")
+        check.expectEqual(parsed.prompt.maxElements, 40, "prompt override max_elements")
+        check.expectEqual(parsed.prompt.historyLimit, 4, "prompt override history_limit")
+        check.expectEqual(parsed.prompt.maxTokens, 512, "prompt default kept")
+        check.expectEqual(parsed.transport.retries, 5, "retries override")
+    } else {
+        check.expect(false, "prompt override rejected")
+    }
+    if let error = check.expectThrows("invalid prompt temperature",
+                                      { try Config.decode(Data(#"{"prompt":{"temperature":3}}"#.utf8)) }) {
+        check.expectEqual(error as? ConfigError, ConfigError.invalidValue("prompt.temperature"),
+                          "invalid prompt temperature error")
+    }
+    if let error = check.expectThrows("invalid prompt max_tokens",
+                                      { try Config.decode(Data(#"{"prompt":{"max_tokens":600}}"#.utf8)) }) {
+        check.expectEqual(error as? ConfigError, ConfigError.invalidValue("prompt.max_tokens"),
+                          "invalid prompt max_tokens error")
+    }
+    if let error = check.expectThrows("invalid prompt history_limit",
+                                      { try Config.decode(Data(#"{"prompt":{"history_limit":0}}"#.utf8)) }) {
+        check.expectEqual(error as? ConfigError, ConfigError.invalidValue("prompt.history_limit"),
+                          "invalid prompt history_limit error")
+    }
+    if let error = check.expectThrows("unknown prompt key",
+                                      { try Config.decode(Data(#"{"prompt":{"temperature":0.2,"bogus":1}}"#.utf8)) }) {
+        check.expectEqual(error as? ConfigError, ConfigError.unknownKey("prompt.bogus"),
+                          "unknown prompt key error")
+    }
+    if let error = check.expectThrows("invalid prompt top_p",
+                                      { try Config.decode(Data(#"{"prompt":{"top_p":1.5}}"#.utf8)) }) {
+        check.expectEqual(error as? ConfigError, ConfigError.invalidValue("prompt.top_p"),
+                          "invalid prompt top_p error")
+    }
+}
+
+private extension Checks {
+    func expectNoThrow<T>(_ body: @autoclosure () throws -> T, _ what: @autoclosure () -> String,
+                          file: String = #fileID, line: Int = #line)
+    {
+        do {
+            _ = try body()
+            expect(true, "", file: file, line: line)
+        } catch {
+            expect(false, "\(what()): unexpected error \(error)", file: file, line: line)
+        }
+    }
+}

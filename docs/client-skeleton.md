@@ -1,0 +1,923 @@
+# 客户端骨架（Client Skeleton）
+
+- 状态：骨架 / v0.9
+- 最后更新：2026-12-18
+- 范围：本机进程的架构、模块边界、内部接口、提示词装配、动作语义、安全规则、日志与恢复
+- 权威性：本文档是**客户端架构与本地契约**的权威来源。跨端 HTTP/SSE 契约见 `docs/server-skeleton.md` §4；两者冲突时以服务端文档的 API 定义为准，并在同一提交内修正本文档引用。
+
+## 1. 定位
+
+客户端是本机上的**执行者与唯一真相源**：负责观察、脱敏、提示词装配、动作解析与校验、执行、安全与记录；不做模型推理。服务端已降级为原始模型网关，客户端是提示词、动作 DSL 文法、解析、`done` 校验与会话笔记的唯一真相源。
+
+### 1.1 职责
+
+- 常驻采集屏幕，维护"最新帧"槽位与短环形缓冲
+- 提取可交互元素并编号，生成叠加层
+- 上传前做本地脱敏
+- 装配 chat `messages` 与 `guided_grammar`（动作生成与 `done` 校验）
+- 解析 SSE `delta.content`，按行解析、校验并执行动作
+- 维护会话笔记（模型 `say` 与客户端提示）与历史
+- 对 `done` 做前后帧校验（客户端发非流式 chat 请求并解析 `ok` / `reject` / `unknown`）
+- 处理空回复重试与 429/503/504 退避重试
+- 过安全门，必要时请求用户确认
+- 注入输入、等待界面稳定、产出执行结果
+- 追加式持久化逐步日志，支持回放与断点恢复
+- 提供悬浮壳 UI：空闲时为顶部悬浮输入框，提交后同一面板变成状态条并从下方向下展开过程面板（任务、当前应用/窗口、动作时间线与结果），等待确认时显示确认卡片；全局快捷键呼出/暂停/急停；无主窗口、Dock 图标、全屏目标高亮 overlay 或菜单栏交互
+
+### 1.2 非目标
+
+- 语音输入输出
+- 实时视频流、亚秒级光标控制
+- 进程级注入（`background`）：首版只做 `dry_run` 与 `drive`
+- 本地大模型推理（本地小模型兜底列入后续项，见 §14）
+- 在服务端保存会话状态（服务端无状态，不保存提示词、消息或图像）
+
+### 1.3 前提假设
+
+- 单用户、单机、单显示器为默认场景；多显示器见 §14
+- 首版只支持 macOS 13+，语言为 Swift 6 + SwiftPM；其他平台通过适配层补齐属后续项
+- 模型为 35B 总参 / 3B 激活的视觉 MoE，具备结构化输出约束能力
+- MacBook 与 Spark 网线直连（1 GbE 以上），单步上传 60–150 KB 图像，传输耗时不是瓶颈
+
+## 2. 运行时拓扑
+
+### 2.1 分层与模块
+
+```
+┌─────────────────────────────────── MacBook 10.10.10.2 ───────────────────────────────────┐
+│                                                                                          │
+│  GammaSkydivePlatform（macOS 适配层）                                                    │
+│  ┌──────────────────┐ ┌──────────────────┐ ┌──────────────────┐ ┌────────────────────┐  │
+│  │ ScreenCapturer   │ │ AX.swift         │ │ Input.swift      │ │ InputTap.swift     │  │
+│  │ 4fps 采集/变化门控│ │ 元素提取与编号    │ │ 事件规划+注入    │ │ 用户优先/急停      │  │
+│  │ 心跳帧/环形缓冲   │ │ 限深4000/限时800ms│ │ dry_run / drive  │ │ 双Esc/中断检测     │  │
+│  │ 整窗打码          │ │                  │ │                  │ │                    │  │
+│  └────────┬─────────┘ └────────┬─────────┘ └────────┬─────────┘ └────────────────────┘  │
+│           │ Frame + JPEG       │ ElementTable       │ OSEvent                           │
+│           ▼                    ▼                    ▼                                    │
+│  GammaSkydiveCore（纯逻辑，不碰系统 API）                                                │
+│  ┌───────────────────────────────────────────────────────────────────────────────────┐  │
+│  │ Frame / Elements ──► PromptBuilder ──► ChatRequest ──► ModelTransport（协议）       │  │
+│  │                         │ system: 规则 + DSL 语义 + caps                             │  │
+│  │                         │ user: 任务 + [elements] + [history] + [notes] + image      │  │
+│  │                         │ 参数: temperature/top_p/max_tokens/enable_thinking=false  │  │
+│  │                         │ guided_grammar = ActionsGrammar.ebnf                       │  │
+│  │                                                                                     │  │
+│  │ CompletionLineBuffer ◄── StreamChunkMapper ◄── Loop ◄── CompletionEvent             │  │
+│  │   按 \n 切完整行            SSE delta/finish/usage   │                               │  │
+│  │   finish_reason=length 丢尾   /error/[DONE]           ├─ LineParser → validate       │  │
+│  │                                                       ├─ SafetyGate → ActionRunner │  │
+│  │ VerifyParser ◄── CompletionResult                     ├─ session.history / notes   │  │
+│  │   ok/reject/unknown                                   ├─ no_progress 守卫           │  │
+│  │                                                       └─ Recorder → steps.jsonl     │  │
+│  └───────────────────────────────────────────────────────────────────────────────────┘  │
+│                                    │ ChatRequest                                          │
+│                                    ▼                                                     │
+│  GammaSkydiveTransport                                                                    │
+│  ┌───────────────────────────────────────────────────────────────────────────────────┐  │
+│  │ ModelClient: POST /v1/chat/completions（流式 + 非流式校验）                       │  │
+│  │ SSEParser 字节切行 · [DONE] · 流内 error · X-Model-Version                        │  │
+│  │ 429/503 指数退避（默认 3 次）· 504 降 max_tokens 重试一次 · 取消/断连             │  │
+│  └───────────────────────────────────────────────────────────────────────────────────┘  │
+│                                    │                                                      │
+│  GammaSkydiveCLI / GammaSkydiveShell / SelfCheck                                         │
+│  ┌───────────────────────────────────────────────────────────────────────────────────┐  │
+│  │ gamma-skydive: run / doctor / config check / bench / fullbench / replay           │  │
+│  │ gamma-skydive-shell: 悬浮输入/进度/确认面板、全局快捷键                            │  │
+│  │ self-check: 纯逻辑自检（不依赖 XCTest）                                           │  │
+│  └───────────────────────────────────────────────────────────────────────────────────┘  │
+└──────────────────────────────────────────┬───────────────────────────────────────────────┘
+                                           │ HTTP/SSE，网线直连
+                                           ▼
+┌────────────────────────────────── DGX Spark 10.10.10.1 ──────────────────────────────────┐
+│  gateway :8080（无状态）                                                                  │
+│  鉴权/限流/并发槽 4/字段白名单/请求体与图片校验/guided_grammar 映射/SSE 透传/取消上游      │
+│  ──► vLLM 127.0.0.1:8000（Qwen4-35B-A3B NVFP4，max-model-len=8192，prefix cache，xgrammar）│
+└──────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+关键点：采集与推理**解耦**。采集按 4 fps 常驻运行，每帧过 256×160 亮度网格做变化门控；模型每次只取"此刻最新帧"，不发起截图请求。执行模式首版只有 `dry_run` 与 `drive` 两种，进程级注入（`background`）留到后续版本。提示词、文法、动作解析与校验、`done` 校验与会话笔记全部在客户端；服务端只做原始模型调用网关。
+
+### 2.2 一次任务时序
+
+```
+Loop（客户端）                                                        gateway :8080        vLLM
+  │                                                                      │                 │
+  │ capture.latest + elements.build                                       │                 │
+  │ PromptBuilder.stepRequest                                             │                 │
+  │── POST /v1/chat/completions（stream=true, guided_grammar）──────────►│──转发+grammar映射►│
+  │◄─ SSE: delta.content / finish_reason / usage / [DONE] ───────────────│◄────────────────│
+  │                                                                      │                 │
+  │ CompletionLineBuffer 逐行切分                                         │                 │
+  │ 每行: parse → validate(caps/元素/坐标) → SafetyGate → 执行 → 写历史   │                 │
+  │ 空回复: temperature=0 重试一次                                        │                 │
+  │ 流内 error/断连: 记 FAILED: stream_error，下一步重新观测              │                 │
+  │                                                                      │                 │
+  │ 遇到 done "总结": 停止当前流                                          │                 │
+  │── 非流式 POST /v1/chat/completions（text+before+after, temp=0,       │                 │
+  │   verify EBNF, max_tokens=64）───────────────────────────────────────►│──转发──────────►│
+  │◄─ JSON: choices[0].message.content ──────────────────────────────────│◄────────────────│
+  │ VerifyParser: ok / reject / unknown                                   │                 │
+  │   ok        → 写记录，status=done，结束                               │                 │
+  │   reject    → 记 FAILED: verify_failed，notes 前置“验证驳回”，下一步  │                 │
+  │   unknown/异常 → fail-open，按通过处理                                │                 │
+  └──────────────────────────────────────────────────────────────────────┴─────────────────┘
+```
+
+## 3. 模块与目录
+
+落地目录（Swift Package，target 名即模块名）：
+
+```
+client/
+  Package.swift
+  Sources/
+    GammaSkydiveCore/        # 纯逻辑，不碰系统 API
+      Config.swift           # config
+      Geometry.swift         # 坐标换算
+      Frame.swift            # frame、帧哈希
+      FrameGate.swift        # capture 的变化门控（256×160 亮度网格）
+      Elements.swift         # elements
+      DSL.swift              # dsl：解析、校验、序列化
+      EventPlan.swift        # input 的纯规划部分（动作 → OSEvent）
+      Safety.swift           # gate、KillSwitch、InputArbiter
+      Protocol.swift         # chat completions 线协议（ChatRequest / CompletionEvent / CompletionResult / ActionResult / StepRecord）
+      Prompt.swift           # prompt：动作生成与 done 校验的 messages 组装
+      ActionsGrammar.swift   # prompt：动作 DSL 与校验 verdict 的 EBNF
+      CompletionStream.swift # prompt：流式文本行缓冲（按 \n 切完整行、finish 处理）
+      VerifyParser.swift     # prompt：解析 ok / reject / unknown
+      SSE.swift              # stream：SSE 分帧 + StreamChunkMapper
+      Bench.swift            # bench：stepbench / fullbench 的 manifest、评分、报表
+      Session.swift          # session
+      SessionClock.swift     # 单调时钟
+      Loop.swift             # loop：主循环、解析校验、笔记、重试
+      Recorder.swift         # recorder
+    GammaSkydivePlatform/    # macOS 适配层
+      ScreenCapturer.swift   # capture
+      AX.swift               # ax
+      Input.swift            # input 注入 + executor
+      InputTap.swift         # 用户优先与急停
+      OpenTarget.swift       # open 语义
+    GammaSkydiveTransport/
+      ModelClient.swift      # transport：/v1/chat/completions 流式与非流式
+    GammaSkydiveCLI/
+      CLI.swift              # gamma-skydive 入口
+      BenchRunner.swift      # bench 子命令：逐 case 发 /v1/chat/completions、评首动作
+      FullBenchRunner.swift  # bench --full：完整任务跑客户端循环、评 outcome
+    GammaSkydiveShell/
+      main.swift             # gamma-skydive-shell 入口、隐藏主菜单、信号处理
+      ShellController.swift  # 任务生命周期、确认桥接、状态/时间线、热键与位置记忆
+      FloatingPanel.swift    # 非激活 NSPanel：悬浮输入 / 进度 / 确认 UI
+      HotKeys.swift          # Carbon 全局快捷键
+    SelfCheck/               # 自检二进制（不依赖 XCTest）
+```
+
+| 模块 | 职责 | 平台相关 |
+|---|---|---|
+| `capture` | 屏幕采集、变化门控、时间戳、环形缓冲、排除应用整窗打码 | 是 |
+| `ax` | 可交互元素与边界框，只读、限深 4000 节点、限时 800 ms | 是 |
+| `elements` | 元素表生成与编号，执行时重读校验，产出 `stale_target` | 否 |
+| `transport` | 认证、请求、SSE、超时；429/503/504 退避重试与 504 降 `max_tokens` 重试 | 否 |
+| `stream` | SSE 分帧（CRLF、多行 `data`）与 chunk 映射为 `CompletionEvent`（`delta.content` / `finish_reason` / `usage` / `error` / `[DONE]`） | 否 |
+| `prompt` | 装配 chat `messages` 与 `guided_grammar`；`done` 校验请求与 verdict 解析；流式行缓冲 | 否 |
+| `dsl` | 语法、参数校验、坐标换算 | 否 |
+| `input` | 动作 → `OSEvent` 纯规划、系统注入、按住状态与释放 | 是 |
+| `gate` | 允许/确认/拒绝规则 | 部分 |
+| `executor` | 鼠标键盘注入、稳定期 | 是 |
+| `loop` | 步进、终止、恢复；提示词组装、逐行解析、空回复重试、`done` 校验、`say` 笔记维护 | 否 |
+| `session` | 状态、输入锁、断线续跑 | 否 |
+| `recorder` | JSONL 追加、回放 | 否 |
+| `shell` | 悬浮输入框与下拉进度/确认面板、全局快捷键、壳窗口截图与共享排除、面板位置记忆 | 是 |
+
+### 3.1 命令行入口
+
+可执行文件名 `gamma-skydive`，放在 `GammaSkydiveCLI` target：
+
+| 命令 | 作用 | 关键参数 |
+|---|---|---|
+| `doctor` | 检查屏幕录制 / 辅助功能 / 事件投递权限与 `/healthz`、`/readyz` | `--config PATH` |
+| `config check` | 加载并校验配置，打印生效值（含 `prompt.*` 与 `transport.retries`） | `--config PATH` |
+| `run` | 跑一个任务 | `--task TEXT`、`--mode dry_run\|drive`、`--yes`、`--config PATH` |
+| `bench` | 冻结截图上复放单步，评第一个动作与首动作延迟；加 `--full` 时跑完整任务并评结果 | `--manifest PATH`、`--runs N`、`--case NAME`、`--json`、`--config PATH`、`--full`、`--mode dry_run\|drive`、`--yes` |
+| `replay` | 按步打印已记录会话 | `<session>`、`--config PATH` |
+
+- `drive` 必须带 `--yes` 才允许真实注入；默认 `dry_run`
+- 服务端 token 不写入配置，只读环境变量 `GAMMA_SKYDIVE_TOKEN`（`Authorization: Bearer`）
+- 参数写法：`--key value`，也接受 `--key=value`；布尔开关（如 `--yes`）不吞掉后面的参数
+- 退出码：`0` 任务 `done`、检查通过或 bench 全过，`1` 失败/未完成，`2` 用法错误
+- 另一个可执行目标 `self-check` 跑纯逻辑自检，见 §13
+- 另一个可执行文件 `gamma-skydive-shell`（`GammaSkydiveShell` target）提供悬浮壳：`gamma-skydive-shell [--config PATH] [--mode dry_run|drive] [--full-access]`
+  - 默认模式取 `config.input.mode`，`--mode` 覆盖；面板内 mode 按钮可按会话切换 `dry_run` / `drive`（`drive` 以橙色描边标出，面板提交即视为用户发起并确认真实注入，不需要 CLI `--yes`）
+  - `--full-access` 全权模式：所有走 `Confirm` 的规则自动允许，不弹确认卡片，时间线与日志记 `全权模式自动允许：<prompt>`；`Deny` 规则不受影响。面板 mode 按钮显示 `<mode>·全权`，会话起始行追加 `全权模式`
+  - 空闲悬浮输入框：Enter 提交、Shift+Enter 换行、Esc 收起面板；`⌥Space` 呼出/收起/开始新任务，`⌥.` 暂停/恢复（暂停满 1 s 后再按恢复）
+  - 提交后同一面板变成状态条并向下展开过程面板，显示状态、步数、耗时、任务、当前应用/窗口、动作时间线（`act` / `note` / `verify` 等）与最终结果；完成后出现「新任务」。执行中面板叠加移动光带与流动描边高亮，暂停/确认/结束后停止
+  - 面板左侧握把（全部状态可见）与状态栏/标签/确认卡片空白处可拖动；执行中面板保持点击穿透，不接收拖动；位置记忆到 `UserDefaults` 键 `gamma.skydive.shell.x` / `gamma.skydive.shell.top`，保存左上角 x 与 maxY；右键菜单可重置位置或退出
+  - 无 Dock 图标（`NSApp.setActivationPolicy(.accessory)`，`NSPanel` 为 `.nonactivatingPanel` 且不使用 `.main` 角色）；安装隐藏主菜单以支持面板输入框中的 Cmd+A/C/V 等编辑快捷键
+  - `bench` 默认只发 `/v1/chat/completions`、不注入输入；`bench --full` 驱动完整主循环，`drive` 时必须带 `--yes`。manifest、评分与结论文档见 `docs/bench.md`
+
+## 4. 数据结构
+
+字段名为契约，实现须一一对应。
+
+### 4.1 Frame
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | string | 帧标识 `f_<seq>`，与元素表绑定，只用于本地日志 |
+| `seq` | int | 会话内单调递增，从 1 开始 |
+| `ts` | int | 采集时刻，毫秒；起点为 `session.create`，单调不回退 |
+| `width` / `height` | int | 编码图像素尺寸，长边 ≤ 1280（服务端硬上限 1600） |
+| `display` | object | `{id, x, y, width_pt, height_pt, scale}`：显示器索引、全局点坐标原点、逻辑尺寸与缩放（Retina 为 2） |
+| `image` | bytes | 降采样后的编码图，JPEG q70 |
+| `changed_rect` | [x, y, w, h]? | 相对上一帧的变化区域（帧像素）；`[]` 表示心跳帧，`null` 表示首帧或变化区域未知 |
+| `heartbeat` | bool | 本帧是否由心跳定时补发，不代表内容变化 |
+| `hash` | string | 图像内容指纹，仅用于无进展检测，不参与变化门控 |
+
+变化检测：每帧采样 256×160 亮度网格，任一点差值 > 6 判为变化，取所有变化点的外接矩形作为 `changed_rect`。无变化时按 `capture.heartbeat_s` 补发心跳帧，保证模型不会停留在旧画面上验证。`capture.ring_size` 帧同时保留在环形缓冲中，供 stale 判定与 `verify` 取动作前后帧。
+
+壳自身窗口不进入帧：`ScreenCapturer.start` 在构造 `SCContentFilter` 时用 `excludingWindows` 排除 `capture.excluded_window_ids` 提供的窗口（壳返回自身 panel 的 `windowNumber`），同时壳面板 `sharingType = .none`；因此壳不触发变化门控，也不会影响 `changed_rect` 或无变化检测。
+
+### 4.2 Element
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | int | 本表内编号，从 1 开始 |
+| `pid` | int | 所属进程，执行时校验 |
+| `role` | string | `button` / `textfield` / `menuitem` / `link` / `checkbox` / `cell` / `row` / `image` … |
+| `label` | string | 可读标签，截断到 64 字符；自身无 `title` / `description` / `identifier` 时回退取子节点文本（最多两层） |
+| `value` | string | 当前值，截断到 60 字符；`secure=true` 时恒为空；文本类控件按 `ElementRole.displayValue` 剥掉开头重复的 `AXPlaceholderValue` 及零宽填充字符 |
+| `box` | [x, y, w, h] | 截图像素坐标 |
+| `center` | [x, y] | 盒子中心，截图像素；写入提示词只发这一对 |
+| `enabled` | bool | 是否可交互 |
+| `secure` | bool | 是否密码/安全输入框 |
+| `window` | string | 所属窗口标题（截断） |
+| `focused` | bool | 是否为当前焦点控件（与系统 AX 焦点元素比较） |
+
+元素表与生成它的那一帧**强绑定**。表结构：
+
+```
+ElementTable { id: string, frame_id: string, built_ts: int, elements: [Element] }
+```
+
+三条规则：
+
+- 表中的编号只在该 `frame_id` 有效，`table_id` 由 `frame_id` 派生，不做全局编号。
+- 截断后按阅读顺序重新编号：先按窗口顺序，窗口内按 `box.y` 每 8 px 分桶成行，同一行按 `box.x` 升序，同位置再按面积降序、角色与标签定序。截断仍按「焦点窗口优先、面积降序」选候选，编号本身不按面积排列，避免文本变宽等面积变化造成整表编号跨帧抖动。
+- 遍历按窗口顺序、窗口内广度优先：先从当前窗口（`AXFocusedWindow`，缺失时取 `AXWindows` 的第一个）走完，再依次走后台窗口；每个窗口内部先取窗口层控件，再逐层下探。`ax.budget_ms` 到点或 `ax.max_nodes` 用尽即停，最多收 `ax.max_elements × 2` 条候选（留给去重），最终表最多 `ax.max_elements` 条。应用刚启动还没有窗口时，最多重试 3 次、每次间隔 150 ms；单次 AX 调用超时设为 250 ms，避免卡在忙的应用上。行、单元格这类自身没有名字的节点，标签取子节点文本；回填另有 250 ms 预算，没赶上就留空。某个窗口在预算内没找到任何可用控件（且不是被 `ax.max_nodes` / 时间截断）时，把「该窗口无控件」按 `ax.no_controls_ttl_ms` 缓存，期间直接返回空表，避免每步都为画布类应用白等 800 ms；一旦读到控件或窗口标题变化即失效。
+- 前台应用优先按系统级 AX 的 `AXFocusedApplication` 取 PID，再回退 `NSWorkspace.frontmostApplication`：主线程阻塞在采集等待时 `NSWorkspace` 的前台应用可能滞后，导致截图已是新应用而元素表仍是旧应用的树。
+- 遍历前对目标进程提升 `AXEnhancedUserInterface`（每个进程首次构建元素表时检查一次，未开启则设为 true 并等待 300 ms 让 Chromium/Electron 异步建树）：Chromium 类应用（浏览器与 Electron 客户端）只有在该标志为 true 时才填充 Web/内容无障碍树，否则表里只剩原生外壳，网页或聊天消息内容对模型不可见。
+- 浏览器（`com.google.Chrome` / `com.apple.Safari` / `com.microsoft.edgemac` / `com.brave.Browser` / `com.vivaldi.Vivaldi` / `company.thebrowser.Browser` / `org.chromium.Chromium`）只保留 `AXWebArea` 子树内的元素，标签页、书签栏、扩展、地址栏与后退/前进/刷新按钮不进表；页面没有 `AXWebArea` 元素时回退为全量元素表。Chrome 实测已能通过 `AXWebArea` 暴露网页链接、按钮、静态文本与价格。
+- 同一控件被暴露多次时只保留一条：标签（`label`，为空时取 `value`）相同、且较小盒子的 80% 以上被另一盒子覆盖，视为同一个控件；保留顺序为 可编辑/可点击控件 > `cell` > `row` > 静态 `text`。典型来源是访达侧栏的 `row` + `cell` + 文本三份回声；不去重会占掉三分之一以上的 `ax.max_elements`。标签回填之后会再折叠一次：行/单元格从子节点继承标签后才与内部的链接、静态文本成为同标签重叠项，此时保留更可操作的那条（`link` > `cell` > `row` > `text`）；Safari 网页表格里同一行的 `AXCell` 与 `AXLink` 就是这样折叠成一条 `link` 的。
+- 图标视图里的文件是 `AXImage`：带非空标题（或描述）且暴露 `AXOpen` / `AXPress` 时进表，`role` 记为 `image`。列表视图里的同名文件则是 `cell`。
+- 执行元素动作前必须重读该元素，`pid` / `role` / `label` / `box` 任一变化即返回 `stale_target`，不注入任何事件。`label` 为空表示「没读到」，不判 stale。
+- 元素已消失同样返回 `stale_target`；不允许用表里记住的坐标回退执行。
+
+`box` 仅供客户端内部点击与执行使用；写入提示词元素表时只发中心点，格式见 §7.4。
+
+### 4.3 提示词与请求组装
+
+客户端每步发 `POST /v1/chat/completions`，请求体由 `PromptBuilder.stepRequest` 生成：
+
+- `messages[0]`：`role=system`，固定规则 + 动作 DSL 语义 + 当前 `caps`（跨步不变，利于 prefix cache）
+- `messages[1]`：`role=user`，`content` 数组 = 1 个 `text` part + 1 个 `image_url` part（JPEG base64 data URL）
+- `text` part 结构：
+
+```
+任务：<task>
+
+[elements]
+#1 button "保存" @820,78
+...（按 prompt.max_elements 截断，超出时末行标注「共 N 个元素，仅列出前 M 个」）
+
+[history]
+12 click #7 [button "保存" @820,78] -> ok
+...（取最近 prompt.history_limit 条）
+
+[notes]
+<≤800 字符，空则为 (无)>
+```
+
+- 请求字段：`messages`、`temperature`、`top_p`、`max_tokens`、`stream=true`、`chat_template_kwargs: {"enable_thinking": false}`、`guided_grammar: ActionsGrammar.ebnf`、`stream_options: {"include_usage": true}`；不发 `model` / `n` / `response_format` / `guided_decoding` / `logprobs` / `structured_outputs`
+- 默认参数来自 `prompt.*`：`temperature=0.1`、`top_p=0.9`、`max_tokens=512`、`max_elements=120`、`history_limit=8`
+- system 规则包含多步骤推进与收尾约束（未完成全部要求不得 `done`；完成信息收集后若任务还要求发送/提交/转告，必须继续操作对应应用）、浏览器只操作网页内容并使用页面搜索框、在列表/搜索结果页用正数像素 `dy`（示例 300–600）的 `scroll` 查看后续条目而不点进详情页、`press cmd+[` 返回上一页、按截图坐标点击元素表未列出的控件、元素编号只能取当前 `[elements]` 中列出的编号（不得复用上一帧或编造编号，也不得写成 `#0`）、用 `say` 逐条记录截图中明确可见的条目且不得编造或混拼、`say` 会覆盖原笔记、按页面从上到下的顺序累积条目（每滚动一次先补录新出现的条目，不用后面的条目替换前面的，达到数量后停止滚动）、笔记与待发送消息保持简洁（每条只写序号、截短标题、价格与评分，总长 ≤ 300 字）、点击输入框后即使提示 `NO EFFECT` 也可继续 `type "内容"`、输入框为 `textfield` / `textarea` / `searchfield` 时用 `click #N` 后 `type "内容"` 并用 `press enter` 发送、带 `(focused)` 的控件当前已有输入焦点可直接 `type "内容"` 不必再点、目标会话未打开时先点击消息列表或搜索结果中的会话条目，聊天窗口已打开时直接输入底部输入框而不要点击窗口顶部的聊天标题/联系人名/头像等操作原则；`done` 校验提示词要求结合动作记录与前后两张图逐项核对任务要求
+- 单次请求最多 1 张图（`done` 校验为 2 张）；图片长边 ≤ 1280（服务端上限 1600）
+- `session` / `step` / `frame_id` 只进客户端日志，不发给服务端
+- 图像不带尺寸字段：模型按解码后的 JPEG 像素理解坐标，元素中心点与图像同一坐标系
+
+完整字段与错误码见 `docs/server-skeleton.md` §4。
+
+### 4.4 Action
+
+```json
+{"verb": "click", "target": {"kind": "element", "id": 7}, "button": "left", "count": 1}
+{"verb": "type", "text": "42"}
+{"verb": "type", "target": {"kind": "element", "id": 7}, "text": "42"}
+{"verb": "append", "target": {"kind": "element", "id": 7}, "text": "42"}
+{"verb": "select", "target": {"kind": "element", "id": 7}, "text": "每周"}
+{"verb": "focus", "target": {"kind": "element", "id": 7}}
+{"verb": "press", "chord": "cmd+shift+4"}
+{"verb": "scroll", "target": {"kind": "point", "x": 640, "y": 360}, "dy": 300}
+{"verb": "drag", "from": [100, 200], "to": [400, 500]}
+{"verb": "open", "target": "Safari"}
+{"verb": "done", "summary": "已把会议改到周五 10 点"}
+```
+
+### 4.5 ActionResult
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `action_id` | string | `hash(session, step, line_index)`，用于去重 |
+| `status` | string | `ok` / `error` / `skipped` / `denied` / `confirmed` |
+| `error` | string? | 结构化错误码 + 一句说明，取值见 §11 |
+| `via` | string | 实际执行路径：`ax-press` / `ax-focus` / `ax-insert` / `ax-value` / `ax-select` / `ax-select+commit` / `hid-events` / `workspace` / `dry-run` / `noop` |
+| `ms` | int | 执行耗时 |
+| `settled` | bool | 是否等到界面稳定 |
+
+### 4.6 StepRecord（落盘）
+
+```json
+{
+  "ts": 1797406720185,
+  "session": "s_7f3a",
+  "step": 12,
+  "task": "把周报第三段数字改成 42",
+  "frame": {"id": "f_0189", "seq": 189, "ts": 1797406719800, "hash": "ab12"},
+  "table": {"id": "t_f_0189", "n": 120},
+  "prompt_digest": "sha256:...",
+  "model": "qwen4-35b-a3b@nvfp4@local",
+  "raw": "click #7\ntype \"42\"\n",
+  "actions": ["click #7", "type \"42\""],
+  "results": [],
+  "timing": {"capture_ms": 0, "upload_ms": 42, "ttft_ms": 260, "decode_ms": 190, "settle_ms": 0},
+  "usage": {"prompt_tokens": 1024, "completion_tokens": 8, "total_tokens": 1032}
+}
+```
+
+- `prompt_digest`：实际发出的 `ChatRequest` 按 sortedKeys 编码后的哈希
+- `model`：优先取响应头 `X-Model-Version`，其次 chunk/响应体里的 `model`
+- `raw`：本步收到的原始文本行拼接；`actions`：已执行动作行（通过校验的 `done` 行也计入）
+- `timing`：`upload_ms` = 请求开始到首个流事件，`ttft_ms` = 请求开始到首个 `content`，`decode_ms` = 首个 `content` 到流结束；`capture_ms` 与 `settle_ms` 当前记 0
+- `usage`：来自流式 `usage` chunk 或非流式响应，可能为空
+
+### 4.7 SessionState
+
+| 字段 | 说明 |
+|---|---|
+| `id` | 会话 ID |
+| `task` | 原始任务文本 |
+| `notes` | 会话笔记，≤ 800 字符；模型输出 `say "..."` 时整体更新为文本；客户端在检测到重复无效动作、点到不可用元素、前台窗口变化或 `done` 校验驳回时，会在开头前置一条操作提示（含 `验证驳回：<原因>`、`当前窗口：<title>` 与键盘路径） |
+| `step` | 当前步数 |
+| `history` | 最近 8 步的 `(a, r)` 文本：`a` 为动作原文加元素语义（如 `click #1 [button "保存" @820,78]`）；`r` 固定为 `ok` / `FAILED: <原因>`（含 `verify_failed`、`stream_error`）/ `DENIED: <规则>` / `DECLINED` / `parse_error: <细节>`，动作后屏幕无变化时追加 `NO EFFECT: screen did not change` |
+| `input_lock` | 是否持有输入锁 |
+| `paused` | 暂停原因：`user_input` / `manual` / `sensitive_app` / `screen_locked` |
+| `status` | `idle` / `running` / `waiting_confirm` / `paused` / `stopping` / `done` / `failed` |
+
+## 5. 内部接口
+
+签名为语言无关的语义约定，`*` 表示平台适配层实现。`ChatRequest` / `CompletionEvent` / `CompletionResult` 对应 `docs/server-skeleton.md` §4.2 的请求体、SSE chunk 映射与非流式响应。
+
+```
+capture.start(config) -> void
+capture.latest(after: float, wait_ms: int) -> Frame | None   # 阻塞至有晚于 after 的帧；超时返回环内最新帧，缓冲为空才返回 None
+capture.changed(since: float) -> bool            # 自 ts 起屏幕是否发生过变化（NO EFFECT 判定）
+capture.quiet_for(ms: int) -> bool               # 自最近一次变化起是否已静默
+capture.mark_action(ts: float) -> void           # 设定稳定期起点
+capture.excluded_window_ids(provider: () -> [window_id]) -> void   # 采集时排除的窗口（壳自身 panel）
+capture.stop() -> void
+
+ax.extract(frame: Frame) -> list[Element]        # 失败或超出预算时返回空列表
+elements.build(frame: Frame) -> ElementTable
+elements.resolve(table: ElementTable, n: int) -> Element | Stale
+
+prompt.step_request(task, caps, elements, history, notes, image, prompt) -> ChatRequest
+prompt.step_request(..., temperature: 0) -> ChatRequest   # 空回复重试
+prompt.verify_request(task, actions, before, after, max_tokens) -> ChatRequest
+prompt.step_system(caps) -> str
+prompt.step_user_text(task, elements, history, notes, prompt) -> str
+verify.parse(text) -> ok(reason) | reject(reason) | unknown(reason) | None
+
+transport.stream(req: ChatRequest) -> Stream[CompletionEvent]   # 流式：model/content/finish/usage/error/done
+transport.complete(req: ChatRequest) -> CompletionResult        # 非流式：done 校验用
+transport.cancel() -> void
+
+stream.feed(line) -> list[SSEEvent]              # 按 SSE 分帧，只提交完整事件
+stream.chunk_events(data) -> list[CompletionEvent]   # [DONE] / delta / finish / usage / error
+line_buffer.feed(text) -> list[str]              # 按 \n 切完整行，去 \r、trim、跳空行
+line_buffer.finish(finish_reason) -> list[str]   # stop 时 flush 尾行；length/None 丢弃尾行
+dsl.parse(line: str) -> Action | ParseError
+dsl.validate(action, caps) -> Ok | Reject
+
+input.plan(action, mapping, held) -> list[OSEvent] | Reject   # 元素与文本目标先解析为点
+input.post(events, mode) -> PostReceipt          # mode=dry_run 时只记录
+input.release_all() -> void
+input_tap.should_ignore(fn: (ObservedInput) -> bool) -> void   # 返回 true 直接判 .ignore（壳自身输入/控制热键）
+
+gate.check(action, context) -> Allow | Confirm(prompt) | Deny(reason)
+executor.run(action, frame: Frame, table: ElementTable) -> ActionResult
+executor.pause(reason, at) -> void              # at 记录暂停时刻，恢复要据此判断已满 1 s
+executor.resume() -> void                       # 仅由「暂停满 1 s 后再按 Esc」触发
+
+loop.run(task: str, session) -> TaskResult
+recorder.append(record: StepRecord) -> void
+recorder.save(frame: Frame, elements: list[str]) -> void   # 帧图 + 该帧元素表原文
+recorder.replay(session: str) -> Iterator[StepRecord]
+```
+
+`input.plan` 是纯函数，不碰系统；`input.post` 是唯一注入点，`dry_run` 与 `drive` 共用同一条规划路径，只是投递目标不同。`executor.run` 负责把这两步串起来，并维护 `held`。
+
+`ObservedInput` 带 `modifiers: UInt64`（按键事件为 `CGEventFlags.rawValue`，非按键为 0）；`should_ignore` 在 `onEscape` 与 `InputArbiter` 之前判断，壳据此忽略自身 UI 输入与 `⌥Space` / `⌥.` 控制热键。
+
+### 5.1 HTTP 接口
+
+客户端只使用以下路径（旧 `/v1/step`、`/v1/plan`、`/v1/verify` 已从服务端移除，返回 404）：
+
+| 方法 | 路径 | 调用位置 | 必要性 |
+|---|---|---|---|
+| POST | `/v1/chat/completions`（`stream=true`） | `loop.run` 每步动作生成 | 必需 |
+| POST | `/v1/chat/completions`（非流式） | 解析到 `done` 且 `loop.verify_before_done=true` 时做前后帧校验 | 条件 |
+| GET | `/healthz` | `gamma-skydive doctor` | 仅自检 |
+| GET | `/readyz` | `gamma-skydive doctor` | 仅自检 |
+
+- `run` 启动前不探测 `/readyz`，直接发首步请求；服务端未就绪时表现为首个请求失败。
+- 不使用 `/metrics`；规划（纯文本 chat 请求）未实现调用点。
+- `GAMMA_SKYDIVE_TOKEN` 非空时所有请求携带 `Authorization: Bearer <token>`；流式请求带 `Accept: text/event-stream`，非流式带 `Accept: application/json`。
+- 非 2xx 抛 `InferenceError.http(status:body:)`，解析错误体 `{"error":{message,type,code}}`；429/503/504 可重试（`InferenceError.retryable`）。`ModelClient` 对 429/503 做指数退避（初始 0.5 s，最多 `transport.retries` 次，默认 3）；504 只重试一次且将 `max_tokens` 减半；400/401/413/404 不重试；流已输出 content 后不重试；网络 `URLError` 按 `network_error` 可重试；取消静默结束。
+- 流内 `error` chunk（`data: {"error":...}` 后跟 `[DONE]`）抛 `InferenceError.stream`，`Loop` 记 `stream_error`。
+- SSE 按字节切行并保留空行，空行是事件分隔符；保留跨块半行缓冲。`data: [DONE]` 结束读取并产出 `.done`；`usage` chunk 的 `choices` 为空数组，正常映射为 `.usage`；畸形 chunk 产出 `.error(code:"bad_chunk")`。
+- 响应头 `X-Model-Version` 优先作为 `model`；chunk/响应体里的 `model` 作为兜底。
+- 若设置了服务端 token，`/readyz`/`/healthz` 同样携带；`doctor` 打印 `/readyz` 响应体。
+
+## 6. 主循环
+
+```python
+def run(task, mode):
+    session = session.new(task)                  # generation = uuid4()，stop() 换新值
+    while session.step < MAX_STEPS and session.status == "running":
+        wait_until_unpaused()
+        frame = capture.latest(last_action_ts, wait_ms=1000)   # 优先取动作后的新帧；无变化时复用最新帧
+        if frame is None:
+            record_error("no_frame"); backoff(200); continue
+
+        table = elements.build(frame)            # 绑定 frame.id
+        base = prompt.step_request(task, caps, table.wire_lines, session.history,
+                                   session.notes, frame.jpeg, config.prompt)
+        for attempt in (0, 1):                   # 第二次 temperature=0
+            request = base if attempt == 0 else base.with_temperature(0)
+            lines = line_buffer()
+            async for event in transport.stream(request):
+                if session.generation_changed(): transport.cancel(); return stopped
+                if event is content:
+                    for line in lines.feed(event.text):
+                        handle_line(line)        # 解析 / 校验 / 安全门 / 执行
+                if event is error: raise stream_error
+                if event is done: break
+            for line in lines.finish(finish_reason):
+                handle_line(line)                # 仅 finish_reason=stop 时 flush 尾行
+            if no_valid_line and not executed and not stopped and not stream_failed:
+                continue                         # 空回复用 temperature=0 重试一次
+            break
+
+        if pending_done: verify_and_finish()     # 见下
+        record_step()
+        if terminal_fail: return failed
+        settle()
+        check_no_effect_and_no_progress()
+        check_repeat_guard()
+
+def handle_line(line):
+    action = dsl.parse(line)                     # 失败 → history: parse_error
+    if unknown element -> history FAILED: stale_target; stop stream
+    if invalid caps/bounds -> history FAILED: <why>; continue
+    safety gate -> Deny/Confirm（Confirm 等待用户）
+    if action is done -> pending_done; stop stream（不执行）
+    if paused -> 等恢复；放弃本步剩余动作
+    result = executor.run(action, frame, table)
+    if action is say -> session.notes = action.text
+    history.append(action + element semantics, result.label)
+    if result.error == stale_target -> stop stream
+    if action is fail -> terminal_fail; stop stream
+    if action.ends_step or actions_this_step >= max_actions_per_step -> stop stream
+```
+
+要点：
+
+- 只执行**完整行**。空回复或只有无法解析的行：用 `temperature=0` 重试一次；仍无有效行计入静默步。`finish_reason=length` 或缺失时丢弃未换行尾行，只有 `stop` 才 flush 尾行。
+- `capture.latest` 优先返回采集时刻晚于 `after` 的帧；若屏幕没有变化、等待到 `wait_ms` 仍无新帧，则返回环形缓冲中的最新帧（动作没有引起画面变化时即动作前那一帧），只有缓冲为空才返回 `None`。这样静态页面不会因 `heartbeat_s` 与等待窗口同为 1 s 的竞态白丢一步。
+- 边收边执行，一条执行完再处理下一行；`done` 挂起为 `pendingDone` 并停止当前流，`fail` 执行后挂起并停止当前流。
+- `stale_target` 或超出 `MAX_ACTIONS`（`loop.max_actions_per_step`，默认 3，客户端本地截断）后停止取新动作，本步剩余输出只读不执行。模型引用了当前元素表中不存在的编号时（`#N` 无法在 `table` 中解析），历史记 `FAILED: stale_target`，并把「元素 #N 不在当前元素表中：只能使用 [elements] 里列出的编号，或改用 click x y 按截图坐标点击。」前置到 `notes` 供下一步纠偏。安全门的批量确认阈值仍用 `gate.actionsThisStep` 计数。
+- 步骤边界：`open`、`wait`、`press return`、`press escape`、`done`、`fail` 执行完就停止本步剩余动作。打开应用、等待或提交按键之后界面必然要变，继续执行同一批动作会踩到旧界面。
+- 历史写入给模型看的语义：动作原文后追加元素角色、标签与中心点（`click #1 [button "保存" @820,78]`），结果统一为 `ok` / `FAILED: <原因>` / `DENIED: <规则>` / `DECLINED` / `parse_error: <细节>`。字符串前缀是契约的一部分，模型据此区分「没做」和「做了但失败」。
+- `say "..."` 更新 `session.notes` 为文本并 `emit("note: ...")`；不执行任何输入。
+- 每步只上传一张图；历史只传文本。元素表在提示词中按 `prompt.max_elements`（默认 120）截断，超出时在元素块末尾标注总数。
+- 稳定期由变化门控判定：动作后调用 `capture.mark_action`，先保证距首个动作开始至少经过 `settle_quiet_ms`（避免应用尚未重绘就判定「无变化」），再等亮度网格连续 `settle_quiet_ms` 无变化，或到 `settle_max_ms` 上限，再取下一帧；不使用固定 sleep。
+- `done` 不立即信任：`loop.verify_before_done=true` 时始终校验（本会话尚未执行过动作也校验），客户端先 `markAction(now)`、等 `after` 帧（`latest(after: now, waitMs: 800)`，回退当前帧），`before` 取最后一个动作所依据的帧（回退当前帧），`actions` 取本会话动作列表尾部 24 条（为空时写 `(无)`）；发一次非流式 `POST /v1/chat/completions`（`PromptBuilder.verifyRequest`：单条 `user`，`content` 依次为 text、before 图、after 图；`temperature=0`、`max_tokens=prompt.verify_max_tokens`（默认 64）、`enable_thinking=false`、`guided_grammar=ActionsGrammar.verifyEBNF`）。`VerifyParser` 取首个非空行首词（大小写不敏感，去成对引号并反转义）：
+  - `ok`：通过，`emit("verify ok")`；
+  - `reject`：拦截 `done`，历史追加 `FAILED: verify_failed`，`notes` 前置 `验证驳回：<reason>。请执行未完成的下一步动作，不要再次输出 done；确实无法继续时才输出 fail`，`blockedDones++`；达到 `no_progress_limit` 次记录后以 `outcome=failed`、原因 `verification rejected done N times` 结束，否则继续下一步；
+  - `unknown` / 空 / 无法解析 / 请求异常（含 429/503/504 重试耗尽）：按「无结论」fail-open，`emit("verify skipped: ...")` 或 `verify error`，`done` 照常生效；
+  - 校验提示词要求结合动作记录与前后两张图逐项核对任务要求；多步骤/跨应用任务中动作记录作为此前步骤的证据，避免只看最后一张图误判。
+- 通过校验的 `done` 记一条 `ActionResult(status:"ok", via:"noop")`，`raw`/`actions` 含本步已执行行加 `done` 行，落盘后 `session.status=done`，返回 `outcome=done`，`reason=done.text`。
+- `fail` 执行后落盘本步并返回 `outcome=failed`，`reason=fail.text`。
+- 流内 `error` chunk 或传输异常：`emit("stream error: ...")`，历史追加 `{a:"", r:"FAILED: stream_error"}`，本步不再用 `temperature=0` 重试；若已执行动作则退避 200 ms，下一步重新观测，已执行动作不重放。
+- 等待用户确认期间若收到停止请求（急停或 `Loop.stop`），UI confirmer 立即以拒绝唤醒 `confirm`，随后检查会话 generation 与 `stopping` 状态并返回 `outcome=stopped`，不再执行同一步剩余动作。暂停中收到的剩余动作作废，恢复后从下一步重新观测。壳通过 `loop.onEvent` 渲染时间线与结果。
+- 同一会话同一时刻只有一个在飞请求；生成流、校验请求、取消都经 `ModelClient` 串行。停止/急停时 `transport.cancel()` 关闭连接，网关会 abort 上游生成。
+- 无变化反馈：本步执行过会改变屏幕的动作（`click` / `double` / `right` / `drag` / `scroll` / `type` / `select` / `append` / `press` / `open`）且最后一个动作结果为 `ok` 时，稳定期结束后用 `capture.changed(since: 首个改屏动作开始时刻)` 判定（`say` 等不改屏动作不设置该时间戳，避免同一步里先 `say` 再 `open` 时拿 `say` 的时间戳判 `open` 的画面变化而误报 `NO EFFECT`）；纯 `scroll` 步且动作前元素表非空时改用前后元素表的视口签名（角色 + 标签 + 值 + 取整中心点）是否变化来判定，避免轮播、计时器等动态像素把原地滚动误判为有变化。本步只包含对文本输入控件（`textfield` / `textarea` / `searchfield` / `combobox`）的 `click` / `double` / `focus` 时跳过该判定（聚焦空输入框通常不产生像素变化，避免误导模型反复点击输入框）。没有变化就给本步最后一条历史追加 `NO EFFECT: screen did not change`，让模型下一步换做法。同一意图（动词 + 元素角色与标签 + 按键 + 文本，忽略每帧变化的元素编号与坐标；`scroll` 只取 `dy` 数值、忽略目标元素与坐标）连续 `no_progress_limit` 步都没有引起变化时，`outcome=no_progress` 提前结束。该判定是启发式的：用户移动鼠标、光标闪烁或时钟控件也会算作变化，只用于提示与早停，不作为动作成功与否的凭据。
+- `check_no_progress`：三条独立判定，任一命中即 `no_progress` 终止（`session.status = failed`）。
+  - 静默步：连续 `no_progress_limit`（默认 3）步模型没有给出任何解析成功的动作行（只回空、非法行或 `say` 之外无动作）。判定依据是「有没有有效动作行」，与帧是否变化无关。
+  - 重复步：只看动作意图，不看帧 `hash`，也不看元素编号。连续 `no_progress_limit` 步意图序列完全相同（例如 `type` 打向同一角色的同一标签字段，编号每帧变化也算同一意图）时，把一条提示前置到 `notes` 供下一步回传；连续 `2 × no_progress_limit` 步仍重复则 `no_progress` 终止。
+  - 无效步：会改变屏幕的动作连续 `no_progress_limit` 步都没有带来任何画面变化，见上一条。
+
+## 7. 动作 DSL（权威定义）
+
+### 7.1 动词表
+
+| 动词 | 参数 | 语义 | 幂等 | 默认确认 |
+|---|---|---|---|---|
+| `click` | `#id` 或 `x y`，可选 `left/right/middle`、`count` | 单击；元素目标先走 AXPress（文本输入类控件除外，直接真实点击以置入光标），失败回退元素中心点击 | 否 | 否 |
+| `double` | 同上 | 双击 | 否 | 否 |
+| `right` | 同上 | 右键单击 | 否 | 否 |
+| `move` | `#id` 或 `x y` | 移动光标 | 是 | 否 |
+| `drag` | `x1 y1 x2 y2` | 拖拽 | 否 | 是 |
+| `scroll` | `#id`/`x y`，`dy` | 滚动；`dy` 为像素滚动量，按 40 px/行换算为滚轮行数（非零至少 1 行），`dy>0` 向下（查看更下方内容），`dy<0` 向上；元素中心位于截图顶部 140 px 内（浏览器标签/地址栏/书签栏等外壳）时改用截图中心作为滚动点 | 是 | 否 |
+| `type` | `"text"` 或 `#id "text"` | 输入文本：单行文本控件（`textfield` / `searchfield` / `combobox`）整体替换其值，其它文本目标替换选中内容；`AXPlaceholderValue` 与 `AXValue` 相同或 `AXValue` 以其开头时先剥掉占位文本再写；写 AX 值后读回校验，失败回退键盘事件 | 否 | 视内容 |
+| `select` | `#id "option"` | 在元素的下拉/列表选项中选择 label 匹配项；精确优先、包含次之，失败返回可选 label；`combobox` 写值后再真实点击并按 Return 提交 | 否 | 否 |
+| `append` | `"text"` 或 `#id "text"` | 追加文本：聚焦后 `Cmd+Down` 到末尾再输入，保留原内容 | 否 | 视内容 |
+| `focus` | `#id` | 聚焦元素，不点击、不输入 | 是 | 否 |
+| `press` | 键组合 | 按键 | 否 | 视按键 |
+| `open` | 应用名、文件夹名或路径 | 打开应用或文件夹，不产生输入事件；单段名称先匹配已知文件夹，再在 home / Desktop / Documents / Downloads 下查找同名目录；不接受 URL 与 shell 片段 | 是 | 未知应用或目录时 |
+| `wait` | `ms` | 等待 | 是 | 否 |
+| `point` | `#id` 或 `x y` | 仅高亮，不动作 | 是 | 否 |
+| `say` | `"text"` | 过程反馈，展示给用户 | 是 | 否 |
+| `done` | `"summary"` | 终止并报告 | 是 | 否 |
+| `fail` | `"reason"` | 放弃并报告 | 是 | 否 |
+
+### 7.2 文法
+
+`guided_grammar` 随每个动作生成请求发送，定义为 `ActionsGrammar.ebnf`（`client/Sources/GammaSkydiveCore/ActionsGrammar.swift`），覆盖全部 17 个动词：
+
+```ebnf
+root ::= line ("\n" line)*
+line ::= click | double | right_click | move | drag | scroll | type | select | append | focus | press | open | wait | point | say | done | fail
+
+target ::= "#" [0-9]+ | [0-9]+ " " [0-9]+
+button ::= "left" | "right" | "middle"
+button_opt ::= " " button | ""
+count ::= "1" | "2" | "3"
+count_opt ::= " " count | ""
+
+click ::= "click " target button_opt count_opt
+double ::= "double " target
+right_click ::= "right " target
+move ::= "move " target
+drag ::= "drag " [0-9]+ " " [0-9]+ " " [0-9]+ " " [0-9]+
+scroll ::= "scroll " target " dy " "-"? [0-9]+ | "scroll " target " " "-"? [0-9]+
+type ::= "type " string | "type #" [0-9]+ " " string
+select ::= "select #" [0-9]+ " " string
+append ::= "append " string | "append #" [0-9]+ " " string
+focus ::= "focus #" [0-9]+
+press ::= "press " chord
+open ::= "open " string
+wait ::= "wait " [0-9]+
+point ::= "point " target (" " string)?
+say ::= "say " string
+done ::= "done " string
+fail ::= "fail " string
+
+chord ::= key ("+" key)*
+key ::= "cmd" | "command" | "ctrl" | "control" | "alt" | "option" | "shift" | "return" | "enter" | "tab" | "escape" | "esc" | "space" | "up" | "down" | "left" | "right" | "backspace" | "delete" | "home" | "end" | "pageup" | "pagedown" | "f1" | ... | "f12" | [a-z0-9] | "-" | "=" | "[" | "]" | ";" | "," | "." | "/"
+
+string ::= "\"" char* "\""
+char ::= [^"\\\n] | "\\" ["\\" "n" "t"]
+```
+
+`done` 校验使用独立文法 `ActionsGrammar.verifyEBNF`：
+
+```ebnf
+root ::= verdict " " string
+verdict ::= "ok" | "reject" | "unknown"
+string ::= "\"" char* "\""
+char ::= [^"\\\n] | "\\" ["\\" "n" "t"]
+```
+
+约束：
+
+- 一行动作，行内不出现注释、不出现第二个动词
+- 字符串用双引号，内部转义 `\"` `\\` `\n` `\t`，不允许裸换行
+- 数值一律十进制整数
+- `click` 的 `count` 只允许 1/2/3；`double` 只接受 `target`；`select` 只接受 `#N` 元素目标；`append` 文本非空；`type` / `append` 支持无目标形态
+- `scroll` 同时接受 `scroll #N dy -3` 与 `scroll #N -3`
+- `press` 键名小写，用 `+` 连接；`enter` 与 `return` 等价，`esc` 与 `escape` 等价，`delete` 与 `backspace` 等价；可用键集合与 `LineParser` 校验表一致
+- 文法只约束输出形状；`caps`、元素编号存在性、坐标越界由客户端生成后校验，失败记 `parse_error` 或 `FAILED: <原因>`
+- `open`、`wait`、`press return`、`press escape`、`done`、`fail` 执行后结束本步，剩余动作不执行
+
+### 7.3 坐标约定
+
+- 模型只看到**截图坐标**（即上行 JPEG 的像素坐标），或元素编号
+- 客户端换算到物理像素，再换算到全局坐标：
+
+```
+gx = frame.display.x + (shot_x + 0.5) * frame.display.width_pt  / frame.width
+gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
+```
+
+- 元素编号优先；元素命令在**执行时刻**重读该元素并用其当前中心点，不使用表里缓存的位置
+- 编号失效（元素消失或快照变化）时返回 `stale_target`，由模型在下一步用新表重试；不按记忆坐标回退
+- 坐标命令同样绑定帧：帧龄期超过 `gate.stale_ms`，且其后有变化区域落在目标点 48 px 内时返回 `stale_target`；无变化的心跳帧不算
+- 越界坐标视为无效动作，不截断、不猜测
+
+### 7.4 元素编号格式（提示词元素表）
+
+```
+#1 button "保存" @868,78
+#2 textfield "搜索" (focused) @222,136
+#3 button "提交" (disabled) @640,700
+```
+
+只发中心点与名称/值，不发宽高；名称与值各截断到 60 字符。`secure=true` 的输入框只上报存在，不上报值，其子树不读取。装饰标记的顺序固定为 `(disabled)`、`(focused)`，均位于 `@x,y` 之前；`(focused)` 表示该控件当前持有输入焦点（直接 `type` 即可输入）。文本类元素的值由 `ElementRole.displayValue` 剥掉 `AXPlaceholderValue` 占位文本后显示，`type #N` 写值前使用同一函数，保证看到的与写入的一致。
+
+元素表原始上限 `ax.max_elements`（120），按「焦点窗口优先、面积降序」截断；写入提示词时 `PromptBuilder` 再按 `prompt.max_elements`（默认 120）截断，超出时末行标注「共 N 个元素，仅列出前 M 个」。表内编号按窗口、行、列阅读顺序分配（见 §4.2）。该文本块与当前帧一一对应，编号只在当前截图内有效，客户端不跨帧复用编号。
+
+## 8. 安全门
+
+### 8.1 决策
+
+| 类别 | 规则 | 结果 |
+|---|---|---|
+| 动词不在 `caps` | — | Deny |
+| 坐标越界 / 元素不存在 | — | Deny |
+| 文本含 shell 危险片段 | `rm -rf`、`curl … | sh`、`sudo`、重定向到系统路径等 | Deny |
+| 目标是安全输入框 | `Element.secure` 或窗口为密码管理器 | Deny |
+| 敏感动作 | 发送、删除、支付、输入凭据、安装、授权 | Confirm |
+| 未知应用 | 不在应用白名单，也不在运行中列表 | Confirm |
+| 拖拽 | — | Confirm |
+| 单步动作数 > 3 | 批量执行上限 | Confirm |
+| 点击速率 > 4 次/秒 | — | 拒绝并降速 |
+
+上表「默认确认」的规则可用 `gate.confirm` 按名字覆盖，规则名：`drag`（拖拽）、`batch`（单步动作数超限）、`unknown_app`（未知应用）、`sensitive_text`（敏感文本）。`caps`、越界、`secure`、危险文本四类不可覆盖。
+
+悬浮壳以 `--full-access` 启动时，`Confirm` 决策在 confirmer 处直接返回允许（不弹确认卡片），`Deny` 规则（`caps`、越界、`secure`、危险文本、`click_rate`）仍然拒绝；该模式只由启动参数开启，不写入配置。
+
+### 8.2 暂停与急停
+
+- 用户按键、点击、滚轮或明显移动鼠标 → 中断当前步骤并 `pause("user_input")`，UI 提示"代理已暂停"
+- 暂停中本步已收到的剩余动作作废：恢复后不接着执行旧动作，下一步重新观测
+- 恢复：暂停满 1 s 后再按一次 Esc → `resume()`；1 s 内连按两次 Esc 仍是停止（`kill_all`），不会误恢复
+- 连按两次 Esc / 点击停止按钮 → 立即取消当前流（关闭连接，网关 abort 上游）、释放输入锁
+- 屏幕锁定、用户切换账户 → `pause("screen_locked")`
+- 前台切换到排除列表中的应用 → `pause("sensitive_app")`
+- 悬浮壳：执行中过程面板点击穿透（`ignoresMouseEvents = true`）且不抢焦点；仅在 `.waitingConfirm` 时同一面板区域显示确认卡片并临时接收点击/成为 key 窗口，确认后恢复穿透并恢复之前的前台应用。等确认期间 `agentBusy=false`（只有 `session.status == .running` 才为真），面板内点击被 tap 忽略，Esc 仍可走双击急停；`⌥.` 等价于手动暂停/恢复
+
+### 8.3 输入锁
+
+- 同一时刻只能有一个会话持有输入锁
+- 锁的获取在会话开始，释放在终止/暂停/崩溃恢复
+- 用户输入优先级永远高于代理，执行器在注入前检查最近 200 ms 内是否有真实输入
+
+### 8.4 输入注入
+
+- 规划与注入分离：`input.plan` 把动作翻译成 `[OSEvent]` 纯值数组，`input.post` 是唯一接触系统的位置
+- 首版只有两种注入模式：`dry_run`（只记录事件，不投递）与 `drive`（投递到系统 HID 流，真实光标移动）；进程级注入 `background` 留到后续版本，`PostTarget`（`system` / `process(pid)`）保留该取值
+- 每个事件写入 magic tag（`eventSourceUserData`），事件 tap 据此忽略 agent 自己的输入
+- 事件源用私有状态，`localEventsSuppressionInterval=0`，避免用户输入后 250 ms 内的合成事件被系统压制
+- 文本走 unicode 事件，与键盘布局无关，每个字符单独投递一对 keyDown/keyUp（多字符放在同一个 `CGEvent` 里只会被 AppKit 消费首字符）；快捷键走物理键码；拖拽必须插值（≥ 8 段，段间约 12 ms），否则应用识别不到拖动
+- 按住状态只记录**真正投递成功**的事件；注入失败、用户中断、会话停止三处都必须 `input.release_all()`，先释放鼠标键，再按按下顺序逆序释放按键
+- 元素命令顺序：重读快照校验 → `click` 对非文本输入类元素尝试 `AXPress`，文本输入类（`textfield` / `textarea` / `searchfield` / `combobox`）跳过 `AXPress` 直接真实点击元素中心以置入光标；`focus` 先试 `AXFocused`，失败回退真实点击；其它情况回退到元素当前中心的真实点击
+- `type #N` 顺序：单行文本控件直接写 `AXValue` 为给定文本；其它文本目标写 `AXSelectedText` → 写 `AXValue` → 在 `input.ax_type_settle_ms` 内轮询读回确认，确认失败才回退键盘事件。写入前用 `AXPlaceholderValue`（缺失时为空）剥掉 `AXValue` 开头的占位文本副本（含零宽字符），避免飞书等 Web 编辑器把占位文案当成真实内容写进输入框。单行控件不依赖选区，避免应用只预选部分文本时残留旧内容；AX 写值失败时先 `cmd+a` 选中旧值再走键盘输入，避免追加
+- `select #N "option"`：先尝试写 `AXValue` 并读回；`combobox` 读回匹配后还要真实点击控件中心并按 Return 提交，返回 `ax-select+commit`，因为 TextEdit 的「字体大小」这类控件接受 AX 值但不把格式应用到文档；否则在子项里按 label 精确匹配、再按包含匹配并 `AXPress`；下拉未展开时先 `AXPress` 展开、等 150 ms 再读。找不到时返回 `select_not_found: <前 8 个可选 label>`，不按坐标盲点；展开后失败会尽力用 `AXCancel` 收起菜单
+- `append`：聚焦元素后由事件规划先发 `Cmd+Down` 到文本末尾，再走 unicode 输入，保留原内容；聚焦失败返回 `append_failed: focus`。该路径依赖 App 对 `Cmd+Down` 的解释，失败按普通执行错误回传
+- 点击节奏：`input.click_hover_ms` 在移到目标后、按下前插入等待；`input.click_hold_ms` 在按下与抬起之间插入等待。默认 0，用于悬停才展开的菜单或需要按住时长的控件
+- `open` 不产生输入事件：应用走 `NSWorkspace.openApplication`，文件夹固定用 Finder 打开，5 s 超时返回 `open_timeout`。文件夹参数按 `POSIX 路径 → 已知文件夹名 → home/Desktop/Documents/Downloads 下的同名目录 → 应用名` 顺序解析，单段名称可直达用户目录树里的文件夹
+
+### 8.5 用户优先的实现
+
+- 事件 tap 以 `listenOnly` 安装，只观察，永不修改或拦截事件；安装失败时降级为「只能手动暂停」
+- agent 自己发出的事件通过 magic tag 识别并忽略，不会自我中断
+- 双 Esc（1 s 内）→ `killAll`：取消当前 SSE、清空执行队列、释放按住状态
+- 有命令在飞时，用户的任意按键、点击、滚轮、拖拽 → `interrupt`：中断当前流，已排队的命令作废
+- 裸鼠标移动需 0.25 s 内累计 3 次才判定为接管，避免触控板误触停掉任务；三档容差 `sensitive` / `standard` / `assistive` 可配
+- 中断在协议上没有 NACK 信道：客户端 abort 请求，服务端取消上游生成；下一步用 `history` 中的 `{"a":"","r":"interrupted by user"}` 告知模型
+- 悬浮壳以 `.nonactivatingPanel` + `NSApp.setActivationPolicy(.accessory)` 运行，不成为前台应用、不抢键盘焦点；提交后 `resignKey` 并恢复提交前的前台应用。壳面板为 key 窗口时，通过 `input_tap.should_ignore` 忽略面板内输入（运行态 Esc keyDown 除外），并忽略 `⌥Space` / `⌥.` 控制热键；空闲/完成态在输入框按 Esc 只收起面板，不进入会话急停
+
+## 9. 脱敏
+
+- 默认策略：全屏采集，排除列表（`redact.apps`）内应用整窗打码；打码在采集管线内完成，直接体现在 JPEG 里，不走单独的上行字段
+- 密码框通过 `Element.secure` 识别；提取阶段直接跳过它的子树，不读标签、不读值，只上报「此处存在一个安全输入框」
+- 可选区域遮罩（用户框选矩形）属后续项；首版只有整窗打码
+- 打码发生在编码之前；编码为 JPEG q70，日志里只保存打码后的图，原始帧不落盘
+- 打码矩形由 `CGWindowListCopyWindowInfo` 的窗口边界换算得到，因此只覆盖屏幕上的窗口区域；同一应用的最小化/离屏窗口无需处理
+- 壳自身窗口不通过打码处理，而是在 `SCContentFilter(display:excludingWindows:)` 中直接排除，且面板 `sharingType = .none`，不会进入采集帧、日志帧或窗口共享
+- 服务端不得要求原始图；客户端拒绝关闭脱敏的请求
+
+## 10. 配置
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `capture.max_fps` | 4 | 采集上限，变化门控在此之后 |
+| `capture.change_threshold` | 6 | 256×160 亮度网格的单点差值阈值（0–255） |
+| `capture.heartbeat_s` | 1 | 无变化时补发心跳帧的间隔 |
+| `capture.ring_size` | 64 | 帧环形缓冲容量，供 stale 判定与前后帧对比 |
+| `capture.max_edge` | 1280 | 编码图长边上限，采集时直接降采样 |
+| `capture.settle_quiet_ms` | 250 | 动作后判定「界面已静默」所需的连续无变化时长 |
+| `capture.settle_max_ms` | 1500 | 稳定期上限，超时也进入下一步 |
+| `image.format` | `jpeg` | 编码格式 |
+| `image.quality` | 70 | JPEG 质量 |
+| `ax.max_elements` | 120 | 元素表上限（写入提示词前再由 `prompt.max_elements` 截断） |
+| `ax.max_nodes` | 4000 | 单次树遍历节点上限 |
+| `ax.budget_ms` | 800 | 提取超时即降级为纯像素 |
+| `ax.include_offscreen` | false | — |
+| `ax.no_controls_ttl_ms` | 5000 | 窗口在预算内没有可用控件时，跳过 AX 遍历的时长（0–60000）；`0` 关闭缓存 |
+| `input.mode` | `dry_run` | `dry_run` / `drive`，首次启动必须是 `dry_run` |
+| `input.ax_first` | true | 元素命令优先走辅助功能动作 |
+| `input.ax_type_settle_ms` | 200 | AX 写值后的读回确认窗口 |
+| `input.click_hover_ms` | 0 | 鼠标移到目标后、按下前的等待（0–1000） |
+| `input.click_hold_ms` | 0 | 鼠标按下到抬起之间的等待（0–1000） |
+| `gate.stale_ms` | 1500 | 坐标动作对应的帧超过此龄期且屏幕有变化即拒绝 |
+| `gate.pointer_tolerance` | `standard` | `sensitive` / `standard` / `assistive` |
+| `redact.apps` | `[]` | 排除应用的 bundle id |
+| `transport.base_url` | `http://10.10.10.1:8080` | MacBook 直连 Spark 的网关地址 |
+| `transport.connect_ms` | 2000 | 建连超时；当前未接入 `URLSession` 配置 |
+| `transport.first_byte_ms` | 8000 | 单次请求等待上限（`timeoutIntervalForRequest`，与 `timeout_ms` 取较小值） |
+| `transport.timeout_ms` | 30000 | 资源总超时；`done` 校验请求复用此值 |
+| `transport.retries` | 3 | 429/503 指数退避重试上限（初始 0.5 s，0–10）；504 固定降 `max_tokens` 重试一次；流已输出 content 后不重试 |
+| `prompt.temperature` | 0.1 | 动作生成温度（0–2）；空回复重试用 0 |
+| `prompt.top_p` | 0.9 | 动作生成 top_p（0–1） |
+| `prompt.max_tokens` | 512 | 动作生成输出上限（1–512） |
+| `prompt.max_elements` | 120 | 写入提示词的元素行上限（1–120）；超出时末行标注总数 |
+| `prompt.history_limit` | 8 | 写入提示词的历史条数上限（1–8），取最近 N 条 |
+| `prompt.verify_max_tokens` | 64 | `done` 校验输出上限（1–512） |
+| `loop.max_steps` | 40 | — |
+| `loop.max_actions_per_step` | 3 | 客户端本地截断本步执行动作数，不再随请求发送 |
+| `loop.no_progress_limit` | 3 | — |
+| `loop.verify_before_done` | true | `done` 前由客户端发非流式校验请求 |
+| `gate.confirm` | `{}` | 按规则名覆盖确认：键为 `drag` / `batch` / `unknown_app` / `sensitive_text`，值为 `false` 表示该规则不再确认 |
+| `gate.max_clicks_per_sec` | 4 | — |
+| `log.dir` | `~/.gamma-skydive/sessions` | — |
+| `log.retain_days` | 7 | — |
+
+配置加载时做 schema 校验，未知键报错而非忽略。
+
+服务端认证 token 不进配置文件：只从环境变量 `GAMMA_SKYDIVE_TOKEN` 读取，作为 `Authorization: Bearer <token>` 发送；为空则不带该头。
+
+悬浮壳没有新增配置键：启动的初始模式取 `input.mode`，`--mode` 可覆盖，面板内按钮按会话切换；`--full-access` 也只作为启动参数，不落配置；面板位置不属于配置，存在 `UserDefaults`（`gamma.skydive.shell.x` / `gamma.skydive.shell.top`）。
+
+## 11. 错误与恢复
+
+动作结果的 `error` 取值固定为下表，新增取值须同步本节与 §4.5：
+
+| 错误码 | 触发 | 处理 |
+|---|---|---|
+| `stale_target` | 动作绑定的帧已过期，或元素快照变化/消失，或引用当前元素表中不存在的编号 | 不注入，本步剩余动作作废；引用不存在编号时 `notes` 前置纠偏提示 |
+| `element_disabled` | 元素 `enabled=false` | 不注入，回传模型 |
+| `off_target_window` | 点击点被其他应用窗口遮挡 | 不注入；遮挡应用名只进本地日志 |
+| `no_frame_mapping` | 动作对应的帧已不在环形缓冲 | 不注入，重新观测 |
+| `open_not_found` | 应用或文件夹无法解析 | 不注入，回传模型 |
+| `open_timeout` | `NSWorkspace` 回调超过 5 s | 不注入，回传模型 |
+| `select_not_found` | 元素上找不到匹配的选项 label | 不注入，回传可选 label |
+| `append_failed` | 目标元素无法聚焦，无法追加文本 | 不注入，回传模型 |
+| `type_failed` | AX 写值与键盘事件回退都失败 | 不注入，回传模型 |
+| `bad_command` | 动作缺少必要参数，或动词与执行路径不匹配 | 不注入，回传模型 |
+| `interrupted` | 用户输入中断 | 已注入的动作照常回执 |
+| `denied` | 安全门拒绝 | 不注入，回传模型 |
+
+| 场景 | 处理 |
+|---|---|
+| 采集失败 | 记 `no_frame`，退避 200 ms 重试，连续 5 次暂停并提示权限 |
+| 辅助功能树不可用 | 回退纯像素模式，`elements=[]`，继续运行 |
+| 上传失败 / 429 / 503 | `ModelClient` 按 `transport.retries` 指数退避重试（初始 0.5 s）；耗尽后记 `stream_error` 并进入下一步，已执行动作不重放 |
+| 流中断 | 保留已完整行，未完成行丢弃；记 `stream_error`（历史追加 `FAILED: stream_error`），若 `executed_any=true` 则退避 200 ms 并重新观测；流已输出 content 后不重试 |
+| stream 内 error chunk | 抛 `InferenceError.stream`，按流中断处理（同上） |
+| `done` 校验返回 `reject` | 拦下 `done`，历史记 `FAILED: verify_failed`，`notes` 前置 `验证驳回：<reason>`，继续下一步；连续 `no_progress_limit` 次以 `failed` 结束 |
+| `done` 校验返回 `ok` / `unknown` / 空 / 无法解析 / 请求异常 | 仅 `ok` 直接通过；其余按无结论 fail-open，`done` 照常生效，日志记 `verify skipped` / `verify error` |
+| 空回复或只有非法行 | 用 `temperature=0` 重试一次；仍无有效动作行计入静默步 |
+| 动作执行失败 | 结果回传，让模型下一步自行修正；连续 3 次同类失败升级确认 |
+| 无进展 | 连续 3 步无有效动作行、动作序列重复，或会改变屏幕的动作连续 3 步没有引起画面变化 → 写提示 / `no_progress` 终止 |
+| 进程崩溃 | `recorder` 为追加式，启动时检测未完成会话并提供续跑或丢弃 |
+| 会话重复 | `action_id` 去重表 TTL 10 分钟，重复动作标记 `skipped` |
+
+## 12. 日志与回放
+
+- 每次会话一个目录：`sessions/<id>/steps.jsonl` + `frames/<frame_id>.jpg` + `frames/<frame_id>.elements.txt`
+- 每个 `frame_id` 旁存一份该帧元素表原文（`elements.txt`，未按 `prompt.max_elements` 截断），用于复盘与构造 bench fixture；它与 `steps.jsonl` 里的 `frame.id` 一一对应
+- 每步记录「帧 → 元素表摘要 → 动作 → 结果」四元组：帧 `seq` 与 `hash`、元素表 `table_id` 与条目数、动作原文、`ActionResult`（含 `via`）；另记实际 `ChatRequest` 的 `prompt_digest`、`model`、`usage` 与 `timing`
+- `frames/<frame_id>.elements.txt` 保存该帧元素表全文（未按 `prompt.max_elements` 截断）
+- 只保留打码后的帧；敏感动作仅记录动词与目标，不记录文本内容
+- `replay <session>` 按步打印：动作、执行路径、结果、耗时、帧指纹，支持单步重放到当前桌面（仅 `point` 与 `move`，不注入点击）
+- 日志字段变更视为架构性变更，须同步更新本文档 §4.6 与 `AGENTS.md` 映射表
+
+## 13. 测试与验收
+
+| 层级 | 内容 |
+|---|---|
+| 单元 | DSL 解析与拒绝、坐标换算、脱敏、安全门规则表逐条、`input.plan` 事件展开（click / drag / scroll / type / select / append / 组合键）、步骤边界与无变化判定、`release_all` 顺序 |
+| 基准 | stepbench：冻结截图 + 元素表，判定首动作正确率与首动作 p50/p90；fullbench：完整任务跑真实循环，判定 outcome；manifest、评分与结论见 `docs/bench.md` |
+| 契约 | 假 transport：脚本化 `CompletionEvent`（content/finish/usage/error/done）、`complete` 返回或抛错、`cancel`；`finish_reason=length` 丢尾行、空回复 temp 0 重试、`done` 校验请求结构与 `ok`/`reject`/`unknown`/异常、`say` 写笔记、SSE chunk 映射、429/503/504 重试属性；元素表 stale 与 `executed_any` 语义 |
+| 端到端 | 虚拟机内 20–30 个真实任务，覆盖浏览器、表格、文件管理 |
+| 验收 | 任务成功率 ≥ 目标值；p95 单步 ≤ 2 s；输入锁零泄漏；急停 ≤ 100 ms 生效；`dry_run` 零注入 |
+
+失败分类固定为四类，便于定位：定位错、理解错、执行错、验证错。
+
+自检：`cd client && swift run self-check` 跑纯逻辑检查（坐标换算、变化门控、元素表与 stale、DSL、动作文法与校验、提示词组装、流式行缓冲、SSE 与 chunk 映射、配置、基准评分、主循环），全绿时退出码 0；2026-12-18 为 579 项通过。Command Line Tools 不带 XCTest，因此检查以普通可执行目标实现；迁移到 Xcode 后可平移为 XCTest。
+
+### 13.1 与服务端联调结论（2026-12-17）
+
+> 本节是旧 `/v1/step` 编排服务的联调历史记录；服务端已于 2026-12-18 移除 `/v1/step`、`/v1/plan`、`/v1/verify`，现行契约见 §13.2 与 `docs/server-skeleton.md` §4。
+
+环境：MacBook `10.10.10.2/24` 直连 Spark `10.10.10.1:8080`，`/readyz` 200，模型 `qwen4-35b-a3b@nvfp4@local`。联调期间服务端临时关闭鉴权；重新开启后客户端需配置 `GAMMA_SKYDIVE_TOKEN`。
+
+| 项 | 实测 |
+|---|---|
+| `/v1/step` 首动作（单并发，1280×800 合成图） | 0.47–0.72 s |
+| `options.max_actions` | 服务端截断并回 `end.reason=step_done` |
+| 同 `session` 两个在飞请求 | 一个 200、一个 409 |
+| 4 路并发 | 约 1.57 s |
+| 8 路并发 | 分两波，约 1.55 s / 3.05 s，排队而非拒绝 |
+| 20 路突发 | 12×200 + 8×429，`Retry-After: 1`，`msg=inference queue is full` |
+| 参数约束 | 缺字段、`step` 越界、`task` 2001 字、元素 121 条、历史 9 条、`session` 65 字、`caps=[]` → 400；图像长边 2000 px → 413 |
+| `data:` 前缀图像、120 元素 + 8 条历史 | 均接受 |
+| `note` 事件 | 收到并保存，下一步回传 |
+
+客户端侧复跑（2026-12-17）：`StepClient` 改为按字节切行后，`act` / `note` / `end` 均按预期送达；一次 40 步 `dry_run` 里模型给出 `open` / `click` / `wait`，`open` 在 `dry_run` 下不产生副作用，`click` 遇到元素快照变化时按 `stale_target` 中断本步。
+
+暂停与空回复复跑（2026-12-17）：8 步 `dry_run` 运行中注入三次同一位置的 `mouseMoved`，`paused: user input` 立即出现；停止 1 s 后再按一次 Esc，日志出现 `resumed`，下一步重新取了新帧（`f_45`）并丢弃暂停前的剩余动作。此后模型连续 3 步只回 `note` 不回动作，循环在 `no_progress` 处结束（`steps 4`），不再跑满预算。
+
+`drive` 真实注入复跑（2026-12-17）：五个任务全部注入真实事件并核对结果——访达打开并点击边栏「下载」（窗口落在 `~/Downloads`）、TextEdit 输入 `hello skydive`（AppleScript 读回一致）、Safari 打开本地页面点击按钮（AX 读到「状态：已点击」）、访达边栏点「应用程序」（窗口落在 `/Applications`）、TextEdit `Cmd+N` 新建文稿并输入（`未命名2` 内容一致）。修复前这些路径会卡在标签为空、`type` 无目标被拒、`press` 缺修饰键码三处；修复后无假 `stale_target`，`done` 前 `/v1/verify` 返回 `verify ok`。
+
+优化后二次复跑（2026-12-17）：五个任务再次全部通过。服务端一次 `verify_parse_error` 被客户端拦下后，下一步重试得到 `verify ok`；`actions` 超过 8 条时服务端返回 400，客户端已按 8 条截断。
+
+服务端更新后三次复跑（2026-12-17）：`wait` 已按毫秒输出（`wait 1000` / `wait 500`），步内开始下发 `note verify_rejected: …` 作为纠偏提示，`/v1/verify` 连续返回 `verify ok`，未再出现 `verify_parse_error`；`actions` 上限已放开，10 条与 20 条均返回 200（空数组仍为 400）。五次任务四次一次通过；TextEdit 那次失败是应用自动把句首字母改成大写，校验正确驳回 `done`，与客户端无关。
+
+服务端当前实现与 `docs/server-skeleton.md` 的偏差（契约以服务端文档为准，待服务端修正）：
+
+- `/v1/verify` 要求 `actions` 至少 1 条，空数组返回 400 `bad_request`；`docs/server-skeleton.md` §4.4 只标注「必填」，未写明非空。`ok=false` 的回包新增 `status` 字段（如 `rejected`），客户端忽略该字段。
+- 步内 `note verify_unavailable` 在服务端更新后未再出现，改为 `note verify_rejected: …`；两者语义不同，客户端都按普通 note 保存并回传。
+- 404 / 405 返回 `{"detail": ...}`，不在 `docs/server-skeleton.md` §4.6 的错误码表内。
+- `/metrics` 缺 `cua_grammar_violations_total` 与 `vllm:num_requests_running`；`cua_tokens_total` 恒为 0；`model` 标签为 `qwen4-35b-a3b`，与 `X-Model-Version` 不同。
+- JSON 解析先于 token 校验：错误 token + 非法 JSON 返回 400 而非 401。
+
+### 13.2 服务端网关化后的客户端验证（2026-12-18）
+
+服务端已按 CLIENT-HANDOFF v1 降级为 `POST /v1/chat/completions` 原始模型网关，旧 `/v1/step`、`/v1/plan`、`/v1/verify` 返回 404，旧偏差清单不再适用。客户端改造与验证结果：
+
+- 新增 `Prompt.swift`、`ActionsGrammar.swift`、`CompletionStream.swift`、`VerifyParser.swift`；`Protocol.swift` / `SSE.swift` 重写为 chat completions 线协议与 SSE chunk 映射；`StepClient` 替换为 `ModelClient`；`Loop.swift` 改为客户端解析、校验、笔记维护与 `done` 双图校验；`BenchRunner` 改走 `/v1/chat/completions`。
+- 构建：`cd client && swift build` 成功；`swift run self-check` 574 passed, 0 failed。
+- 实机冒烟（`10.10.10.1:8080`，2026-12-18）：`/readyz` 200 且 `warmup=true`；`gamma-skydive doctor` 全绿；非流式 `POST /v1/chat/completions`（`enable_thinking=false`）返回 `ok`；旧 `/v1/step` 返回 404；`gamma-skydive bench --manifest bench/stepbench/manifest.json --runs 3` 12/12 通过，首动作 p50 161 ms、p90 223 ms（首次冷跑 4/4，p50 574 ms、p90 643 ms）。
+- fullbench 尚未在新网关下复跑；`dry_run` 实机任务与 `done` 双图校验的实机路径待复跑确认。
+
+## 14. 未决问题
+
+- 原生壳（已实现悬浮输入/进度/确认面板与全局快捷键，见 §3.1）：尚未打包 `.app`（当前为 SwiftPM 可执行 + accessory 激活策略）；无菜单栏托盘与权限引导；全局快捷键固定为 `⌥Space` / `⌥.` 不可配置；按设计无主窗口、无全屏目标高亮 overlay；确认卡片目前只提供鼠标点击（「允许一次」/「拒绝」），无键盘快捷键
+- 多显示器：单会话是否允许跨屏；元素编号是否按屏分段
+- 进程级注入（`background`）：是否在后续版本支持「不抢光标、不抢焦点」的执行方式
+- 本地小模型兜底：是否用 2–4B 模型处理"滚动/按键/重复"以省去网络往返
+- 权限申请流程：首次启动的引导与拒绝后的降级路径
+- 批量动作上限：默认 3 条是否合适（当前由客户端本地截断）
+- 规划：纯文本 chat 规划请求未接入调用点（`/v1/plan` 已移除），是否恢复「每 4 步重述状态」待定；429/503/504 退避重试与空回复 temp 0 重试已接入
+- verify 失败语义：`unknown`/空/异常按无结论 fail-open、连续 `no_progress_limit` 次 `reject` 以 `failed` 结束；是否对高风险管理动作强制拦截待定
+- 提示词与 token 预算：服务端不再装配提示词，`Prompt.swift` 文案、`ActionsGrammar.swift` 与 `prompt.*` 默认值需按 stepbench/fullbench 结果迭代
+- 菜单栏：应用菜单栏（`AXMenuBar`）没有进元素表，模型只能按截图坐标点菜单栏，命中与否无法预先判断；是否按配额把顶层菜单项进表待定
+- 画布类应用：Numbers 单元格不通过 AX 暴露，元素表里没有可点的单元格；是否引入 AppleScript 或坐标网格兜底待定
+- 浏览器网页内容：Chrome 实测网页正文位于 `AXWebArea` 子树中，已通过仅保留网页子树解决浏览器外壳挤占元素表的问题；Safari 同样完整暴露网页表格、链接与静态文本。Feishu/Lark 等 Electron 应用在提升 `AXEnhancedUserInterface` 后才暴露内容区无障碍树（消息列表、聊天文本、输入框可见，见 §4.2）；该标志为应用级设置，首次读表有约 300 ms 等待，是否需要 OCR 文本元素兜底待定
+
+## 15. 变更记录
+
+| 日期 | 变更 | 原因 |
+|---|---|---|
+| 2026-12-16 | 创建骨架 | 初版架构约定 |
+| 2026-12-16 | 观测新增 `frame_id` / `capture_ts` / `cursor` / `held`；上行元素表改为只发中心点；`transport.base_url` 默认指向 `http://10.10.10.1:8080` | 与服务端 v0.2 契约对齐，支持 MacBook 直连 Spark |
+| 2026-12-16 | 采集改为 256×160 亮度网格变化门控 + 心跳帧 + 64 帧环形缓冲；图像改 JPEG q70、长边 1280；元素表与帧强绑定并新增 `stale_target`；新增 `elements` / `input` 模块与 `focus`、`type #N` 语义；安全门补输入注入与用户优先实现；执行模式限定 `dry_run` / `drive`；错误码表与重试规则按 `executed_any` 收敛；配置键按上列默认值重写 | 对齐 OpenSkydive 客户端实现经验，并固定首版可落地范围 |
+| 2026-12-16 | 未决问题移除「语言与壳」，改为「原生壳尚未实现」 | 语言已定，壳仍待做 |
+| 2026-12-16 | 骨架落地为 Swift Package（Core / Platform / Transport / CLI / SelfCheck）；§1.3 固定 macOS 13+ 与 Swift 6；§3 改为实际目录并新增 §3.1 命令行入口；`Frame.display` 改为嵌套对象；`SessionState.status` 补 `idle` / `stopping`；§5 接口同步为 `capture.latest(after:wait_ms:)`、`capture.quiet_for`、`transport.step/verify`、`input.plan(action, mapping, held)`、`executor.run(..., table)`、`loop.run(task, session)`；§9 明确整窗打码在采集管线内完成、不走上行字段；§10 增加 `GAMMA_SKYDIVE_TOKEN`；§13 增加 `self-check` | 实现与文档对齐；CLT 环境无 XCTest，检查改为自检二进制 |
+| 2026-12-17 | 新增 §5.1 HTTP 接口与 §13.1 联调结论；明确 `/v1/plan`、`/metrics` 未使用；改正重试、`connect_ms`、`transport.retries`、流中断与 verify 失败的描述；SSE 要求保留空行且不提交未闭合尾事件；未决问题补规划/重试与 verify 失败语义 | Spark 实机联调确认客户端实际契约与行为，修正文档与实现不一致处 |
+| 2026-12-17 | 按 §5.1 实现字节级 SSE 分帧（不再用 `AsyncBytes.lines`），未闭合尾事件丢弃；CLI 支持 `--key=value`；AX 元素引用缓存改 FIFO，避免随机淘汰当前表 | 实机复跑暴露三个实现问题：空行被吞导致事件不触发、布尔参数吞掉下一个参数、缓存淘汰可能命中刚建的表 |
+| 2026-12-17 | 补暂停恢复：`SessionState` 记 `pausedAt` 并提供 `canResume(now:hold:)`；Esc 在暂停满 1 s 后恢复，1 s 内连按两次仍为停止；恢复后作废本步剩余动作并重新观测；`no_progress` 增加「连续 3 步无任何动作行」判定 | 实机 8 步复跑中用户输入触发的暂停无任何恢复路径，进程会一直等下去；同时模型连续空回复时旧判定因帧 `hash` 每帧变化而不触发，白跑满 12/40 步预算 |
+| 2026-12-17 | AX 元素表改广度优先遍历；行/单元格标签回退取子节点文本（250 ms 预算，未取到留空）；`label` 为空不再判 `stale_target`；`type` / `press` 无元素目标时走全局键盘事件；`KeyCodes` 补齐 `cmd` / `shift` / `alt` / `ctrl`；`/v1/verify` 改传会话级最近 10 条动作、`before` 取最后动作那一帧、无动作时跳过；`done` 校验失败后同一步的 `end.reason=done` 不再终止；`end.done|fail` 收尾的步骤补记日志 | `drive` 实机跑五个任务暴露：深优先遍历在 800 ms 预算内只拿到 3 个元素、访达侧栏行标签为空导致模型盲点编号、`type`/`press` 无目标被 runner 拒绝、`press cmd+n` 因缺修饰键码失败、`done` 在下一步才出现导致 `/v1/verify` 收空 `actions` 被 400 拒绝、`end.done` 绕过客户端校验闸门 |
+| 2026-12-17 | 重复动作守卫改为只看动作文本：连续 `no_progress_limit` 步相同写 `notes` 提示，连续 `2 ×` 仍相同才终止；判定不再包含帧 `hash` | 原判定要求「动作相同且帧 `hash` 相同」，而 `hash` 每帧都变，访达任务里模型连点同一位置 6 次也没触发守卫 |
+| 2026-12-17 | `/v1/verify` 的 `actions` 上限降为 8 条；AX 遍历前把单次调用超时设为 250 ms，应用无窗口时最多重试 3 次（间隔 150 ms） | 服务端对 `actions` 超过 8 条返回 400；应用刚启动时 AX 只拿到菜单栏 3 个元素，模型只能按坐标盲点 |
+| 2026-12-17 | 把 `ok=false` 且含 `verify_parse_error` 的校验回包按无结论处理（fail-open）；连续 3 次真驳回 `done` 时以 `failed` 提前结束 | TextEdit 任务里服务端先正确驳回大小写不符，随后连续回 `verify_parse_error`，客户端当成永久拒绝，空转到步数上限 |
+| 2026-12-17 | 联调记录更新：服务端已修 `verify_parse_error`、`wait` 毫秒输出、`actions` 上限放开（≥20 条 200）、新增步内 `note verify_rejected`；客户端把 `actions` 仍截断为 8 条 | 按修复后的服务端三次复跑核对，文档删除过期的「服务端上限 8 条」与 `verify_unavailable` 偏差描述 |
+| 2026-12-17 | §3 目录与 §3.1 新增 `bench` 子命令（`Bench.swift` / `BenchRunner.swift`）；新增 `docs/bench.md` 固化 manifest、expect 与报表契约；自检覆盖基准评分；`BenchRunResult` 的 Swift 字段改名 `scenario`，编码键仍为 `case` | `bench` 已进入客户端构建但缺契约文档，且 `case` 作字段名无法编译 |
+| 2026-12-17 | history 改为语义动作 + 统一结果前缀（`ok` / `FAILED:` / `DENIED:` / `DECLINED` / `parse_error:`，无变化追加 `NO EFFECT:`）；新增无变化检测与「连续无效步」早停；`open` / `wait` / `press return` / `press escape` 结束本步；新增 `select` / `append` 动词与 AX 选项选择、`Cmd+Down` 追加；点击可配悬停与按住时长；AX 增加无控件窗口缓存；新增 `ax.no_controls_ttl_ms`、`input.click_hover_ms`、`input.click_hold_ms`；`recorder.save` 同时落盘元素表原文 | 模型只能看到 `ok` / 动作原文，无法区分「没执行」与「执行了但没生效」，也没有下拉选择和追加文本的安全路径；画布类窗口每步白等 AX 预算 |
+| 2026-12-17 | §3 新增 `FullBenchRunner.swift`；`bench` 子命令新增 `--full` / `--mode` / `--yes`，完整任务基准复用主循环并按 outcome 判定；§13 基准改为 stepbench + fullbench；新增仓库级 `bench/` 目录与 `bench/run.sh` 结论入口 | 需要把「完整任务能否做完」纳入客户端基准，并与单步基准共用一套测试结论 |
+| 2026-12-17 | 元素表新增去重（`ElementCompaction`）：同标签、较小盒子被覆盖 ≥ 80% 的 `row` / `cell` / 静态文本只保留最具体的一条；访达图标视图的 `AXImage`（带标题且有 `AXOpen` / `AXPress`）以 `role=image` 进表 | 实测访达侧栏每个条目的 row/cell/text 三份回声占掉 120 条预算的一半，且图标视图里的目标文件因 `AXImage` 不在白名单而完全进不了元素表，模型只能盲点 |
+| 2026-12-17 | §4.2 遍历改为「按窗口顺序、窗口内广度优先」：前台窗口先走完再走后台窗口，候选上限放宽到 `ax.max_elements × 2` 后再去重截断；§7.2 增加 `enter` 与 `return` 等价的键名说明 | 实测访达同时开多个窗口时，一次跨窗口 BFS 会让后台窗口的浅层行挤掉前台窗口里的文件图标，120 条表里看不到目标文件；模型习惯写 `press enter`，原先被 DSL 拒绝 |
+| 2026-12-17 | §14 新增两项未决：菜单栏未进元素表、画布类应用（Numbers 单元格）无可点元素 | 复测观察到模型只能凭截图点菜单栏，以及 Numbers 画布上的盲点坐标 |
+| 2026-12-17 | `type #N` 对单行文本控件（`textfield` / `searchfield` / `combobox`）改为整值替换 `AXValue`，不再依赖选区；重复步与无效步守卫改为按意图签名（动词 + 角色 + 标签 + 按键 + 文本）判定，忽略每帧变化的元素编号与坐标；点到不可用元素或重复无效动作时把操作提示前置到 `notes` | 访达改名时应用只预选主名，`type` 走选区替换后残留扩展名，后续退化为追加，20 步内堆出 `q4-report.txt.txt.txt.txt`；元素编号每帧变化使原守卫几乎不触发，模型连点不可用工具栏元素也无法自救 |
+| 2026-12-17 | `type #N` 单行控件 AX 写值失败时改为 `cmd+a` + 键盘输入；`open` 支持在 home / Desktop / Documents / Downloads 下按名称解析文件夹；客户端把 `当前窗口：<title>` 与键盘路径提示前置到 `notes`，到达一半步数预算或首次无变化时注入一次 | 20 步复跑显示改名已能一次完成，但模型反复把文件复制回同一目录、把侧栏「文稿」「iCloud 云盘」当成目标，并在工具栏不可用元素上连续点击；客户端需要在观测里补窗口位置并在卡住时给出可执行的键盘路径 |
+| 2026-12-17 | §7.3 键名说明补 `esc` 与 `escape` 等价；DSL 与键码表接受 `esc` | 提示词更新后模型写出 `press esc`，此前被 DSL 拒绝为 `unknown key`，白白消耗一步 |
+| 2026-12-17 | §4.5 `via` 增加 `ax-select+commit`；§7.1 / §8.4 `select` 对 `combobox` 在写值后补真实点击 + Return 提交 | 实测 TextEdit「字体大小」combobox 接受 AXValue 写入（读回 18）但不应用到文档，`AXConfirm`、聚焦后键入都无效；真实点击控件再按 Return 能提交，`textedit-format` 由 0/2 变为 2/2 |
+| 2026-12-17 | 重复步签名的坐标分量移除，点类动作只按动词计入意图 | 代码与 §6 约定的「忽略每帧变化的元素编号与坐标」不一致，模型换个点击点就重置计数，40 步内 `no_progress` 从未触发 |
+| 2026-12-18 | §4.2 元素表在标签回填后增加第二次折叠（`link` > `cell` > `row` > `text`）；§14 记录 Chrome 网页内容不暴露 AX、网页基准改用 Safari | Safari 本地网页用例初版有 120 条元素，重复的 `cell "下载回执"` 挤占表并让模型点到单元格边缘，链接 `#20` 被埋没；二折后降到 45 条、链接明确可见，`web-order-download` 3/3 通过 |
+| 2026-12-18 | §4.2 元素表最终编号改为按窗口、行（`box.y` 每 8 px 分桶）、列（`box.x`）的阅读顺序；§7.4 补编号顺序说明 | 计算器表达式文本宽度变化后盒面积超过按钮，原按面积降序编号让显示文本从 `#23` 跳到 `#1`、全部按钮编号 +1，跨帧编号抖动导致模型沿用旧编号点错；改后同一界面跨帧编号稳定 |
+| 2026-12-18 | §8.4 全局 `type` 的 unicode 事件改为逐字符投递 keyDown/keyUp | 实测一个 `CGEvent` 携带多字符被 AppKit 只消费首字符，`type "125*16-375"` 只输入了 `1`，计算器无法通过键盘完成任务 |
+| 2026-12-18 | 新增 `GammaSkydiveShell`（`gamma-skydive-shell`）悬浮输入/进度/确认面板与全局快捷键；`ScreenCapturer` 新增 `excludedWindowIDs` 并在 `SCContentFilter` 中排除壳窗口，面板 `sharingType = .none`；`UserInputTap` 新增 `shouldIgnore`，`ObservedInput` 新增 `modifiers`；`Loop` 在等待确认时响应停止请求；隐藏主菜单支持标准编辑快捷键；§1.1/§3/§3.1/§4.1/§5/§6/§8/§9/§10/§14 同步 | 实现只含悬浮输入框与下拉过程的壳，且壳不干预 agent client 的截图与正常运行 |
+| 2026-12-18 | 悬浮壳新增左侧拖动握把（全部状态可用）与执行中移动光带/描边高亮；新增 `--full-access` 启动参数，对 `Confirm` 决策自动允许并在时间线/日志记录，mode 按钮显示 `<mode>·全权`；§3.1/§8.1/§10 同步 | 用户要求面板可拖动、运行时增加光影移动效果，并提供启动时指定的完全权限模式 |
+| 2026-12-18 | `capture.latest` 超时后回退到环内最新帧；纯 `scroll` 步用前后元素表视口签名判定无变化；`scroll` 意图签名只取 `dy`；§7.1 明确 `dy` 正负方向；§5/§6 同步；`self-check` 补滚动无变化、布局变化与反向滚动用例 | Amazon 搜索任务记录显示：模型反复用负 `dy` 在页面顶部空转，动态像素变化使 `NO EFFECT`/`no_progress` 始终不触发，且 `latest` 与 1 s 心跳竞态导致 4 个 step 无日志地白丢，最终耗尽 40 步 |
+| 2026-12-18 | §2 运行时拓扑细化为分层模块图并新增 §2.2 一次任务时序（生成流、逐行执行、`done` 双图校验、fail-open） | 文档需要完整呈现当前客户端分层与请求时序 |
+| 2026-12-18 | v0.9：服务端降级为原始模型推理网关（唯一接口 `POST /v1/chat/completions`，`guided_grammar` 约束输出、关闭 thinking、SSE `delta.content`）；客户端新增 `Prompt.swift` / `ActionsGrammar.swift` / `CompletionStream.swift` / `VerifyParser.swift`，`Protocol.swift` / `SSE.swift` 重写，`StepClient` 替换为 `ModelClient`，`Loop.swift` 改客户端解析、校验、笔记与 `done` 双图校验，`BenchRunner` 改走新接口；接入 429/503/504 退避重试、504 降 `max_tokens` 重试、空回复 `temperature=0` 重试、`finish_reason=length` 丢尾行、`say` 写笔记；新增 `prompt.*` 配置，`transport.retries` 默认 3；重写 §1–§6、§10–§14；自检 574 项通过 | 服务端已按 CLIENT-HANDOFF v1 改造，提示词与校验逻辑迁入客户端，旧 `/v1/step` `/v1/plan` `/v1/verify` 已移除 |
+| 2026-12-18 | §4.2 前台应用改用系统级 `AXFocusedApplication` 解析（回退 `NSWorkspace`）；浏览器只保留 `AXWebArea` 子树元素（无网页元素时回退全量）；`scroll` 对顶部 140 px 内的浏览器外壳元素改用截图中心滚动；§7.1 / §14 同步 | 主线程阻塞在采集等待时 `NSWorkspace.frontmostApplication` 滞后，截图已切到新应用而元素表仍属旧应用；Chrome 元素表前 43 项被标签栏/书签栏/地址栏占满且在其上滚动无效 |
+| 2026-12-18 | §4.3 / §4.7 / §6 / §7.4 / §10：`prompt.max_tokens` 默认 320、`prompt.max_elements` 默认 120、会话笔记上限 800 字符；`done` 校验始终执行（无动作时 `actions` 记 `(无)`），校验提示词改为结合动作记录与前后两图核对；system 规则补多步骤推进、浏览器列表页滚动/`cmd+[` 返回/页面内搜索、坐标点击兜底、`say` 记录多条目不得编造混拼等原则；§13 自检 575 项 | Amazon/飞书多步骤任务实跑：128 token 截断商品总结、200 字符笔记放不下 5 条商品；模型在首页提前 `done` 且无动作时校验被跳过；模型误点商品详情页触发验证码、反复点浏览器外壳 |
+| 2026-12-18 | §14 更新浏览器网页内容未决项：Chrome 通过 `AXWebArea` 可读网页内容，网页子树过滤已落地；记录 Feishu/Lark `AXWebArea` 仅暴露侧栏、聊天内容需截图坐标交互 | 实机核对 Chrome 与 Feishu 的 AX 树表现 |
+| 2026-12-18 | system 规则把 `scroll` 示例改为像素量（`scroll #N 600`，可用 300–600），`open` 示例补 `open "飞书"`，新增「完成信息收集后若任务还要求发送/提交必须继续操作」；`done` 校验驳回前置提示追加「请执行未完成的下一步动作，不要再次输出 done」；§4.3 / §6 / §7.1 同步 | 实跑中 `scroll #N 3` 被按 40 px/行换算为 1 行，模型用了 10 步才滚动约 200 px；模型收集完商品后直接 `done` 而跳过飞书发送，且被校验驳回后仍连续输出 `done` |
+| 2026-12-18 | §4.3 / §10：`prompt.max_tokens` 默认 320 → 512；system 规则要求 `say` 笔记与待发送消息简洁（每级条目只写序号、截短标题、价格与评分，总长 ≤ 300 字） | 实跑中模型尝试输出含多条商品的长 `say` 时触及 320 token 上限，`finish_reason=length` 丢弃未换行尾行，连续出现空回复（`no_progress: model returned no actions`） |
+| 2026-12-18 | §7.1 / §7.4：`click` 对文本输入类元素不再走 `AXPress`，改为真实点击；`type #N` 写 AX 值前按 `AXPlaceholderValue` 剥掉占位文本；§6：稳定期增加距动作至少 `settle_quiet_ms` 的宽限，本步只聚焦文本输入控件时跳过 `NO EFFECT` 判定；§4.3 system 规则补按顺序累积条目、输入框 `click #N` + `type "内容"` + `press enter` 与勿点聊天标题等说明 | 飞书聊天输入框暴露 `AXPress` 但点击无效且 `AXValue` 含占位文案：`click #100` 连续 3 次 `NO EFFECT` 触发 `no_progress`，`type #100` 把占位文本写进输入框；`press enter` 发送后 5 ms 内即判无变化导致模型以为发送失败并继续乱点 |
+| 2026-12-18 | §4.2 遍历前对目标进程提升 `AXEnhancedUserInterface`（每进程一次，新提升时等待 300 ms）；`Element` 新增 `focused` 字段、元素表行追加 `(focused)` 标记、文本类 `value` 按 `ElementRole.displayValue` 剥掉占位文本（`type #N` 写值复用同一函数）；§7.4 / §11 同步 | 飞书重启后 AX 树只剩 21 个原生外壳元素，聊天列表、消息文本与输入框对模型不可见；Electron/Chromium 应用需该标志才填充内容无障碍树；输入框占位文本被当成真实内容展示 |
+| 2026-12-18 | §6：无变化判定的动作时间戳改由首个改屏动作设置（`say` 等不改屏动作不设置）；引用不存在编号的 `stale_target` 在 `notes` 前置可用编号/坐标点击提示；`done` 校验 `actions` 从尾部 8 条扩到 24 条；§4.3 system 规则明确编号只能取当前 `[elements]`、不得编造 `#0`、`(focused)` 控件可直接 `type`、目标会话未打开先点会话条目而已打开时勿点顶部标题/联系人名/头像；§13 自检 579 项 | 飞书实跑中同一步 `say` + `open "飞书"` 误报 `NO EFFECT`（拿 `say` 的时间戳比较画面）；模型在飞书中反复点聊天标题打开资料卡，并在元素表为空时连续编造不存在的编号；跨应用多步骤任务的动作记录 8 条不足以让校验看到早期步骤 |

@@ -1,0 +1,51 @@
+{
+  "name": "client-stepbench",
+  "cases": [
+    {
+      "name": "click-save",
+      "task": "点击保存按钮",
+      "image": "fixtures/notes-save.jpg",
+      "elements": [
+        "#1 button \"保存\" @820,78",
+        "#2 textfield \"标题\" = \"周报\" @400,120"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {"verb": "click", "element": 1}
+    },
+    {
+      "name": "type-amount",
+      "task": "在金额栏输入 42",
+      "image": "fixtures/notes-amount.jpg",
+      "elements": ["#1 textfield \"金额\" @300,200"],
+      "history": [{"a": "click #1 left 1 [textfield \"金额\" @300,200]", "r": "ok"}],
+      "notes": "已聚焦金额栏",
+      "width": 1280,
+      "height": 800,
+      "expect": {"verb": "type", "textContains": "42"}
+    },
+    {
+      "name": "select-week",
+      "task": "把周期改成每周",
+      "image": "fixtures/notes-weekly.jpg",
+      "elements": [
+        "#1 textfield \"名称\" = \"周报提醒\" @640,220",
+        "#2 textfield \"金额\" = \"0\" @640,260",
+        "#3 text \"周期\" @420,300",
+        "#4 popup \"周期\" = \"每天\" @640,300"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {"verb": "select", "element": 4, "textContains": "每周"}
+    },
+    {
+      "name": "click-by-point",
+      "task": "点击画布右上角的关闭按钮",
+      "image": "fixtures/canvas-close.jpg",
+      "elements": [],
+      "width": 1280,
+      "height": 800,
+      "expect": {"verb": "click", "point": [1200, 40], "radius": 32}
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+import Darwin
+import Foundation
+
+suite("geometry") { geometryChecks() }
+suite("frame gate") { frameGateChecks() }
+suite("elements") { elementChecks() }
+suite("dsl") { dslChecks() }
+suite("safety") { safetyChecks() }
+suite("event plan") { eventPlanChecks() }
+suite("sse") { sseChecks() }
+suite("config") { configChecks() }
+suite("prompt") { promptChecks() }
+suite("grammar") { grammarChecks() }
+suite("completion") { completionChecks() }
+suite("verify") { verifyChecks() }
+suite("bench") { benchChecks() }
+await suite("loop") { await loopChecks() }
+
+print("")
+let code = summary()
+exit(code)
