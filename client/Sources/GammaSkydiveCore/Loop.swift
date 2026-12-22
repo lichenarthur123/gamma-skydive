@@ -55,6 +55,7 @@ private final class StepContext {
     var executedAny = false
     var actionIndex = 0
     var sawValidLine = false
+    var sawNonSayAction = false
     var stopActions = false
     var pendingDone: Action?
     var terminalFail: Action?
@@ -156,6 +157,8 @@ public final class Loop {
         var lastActionTS: Double = -1
         var lastSignature = ""
         var sameCount = 0
+        var prevSignature = ""
+        var cycleCount = 0
         let navigationHint = "可用键盘路径：cmd+↑ 回上一层文件夹，cmd+shift+g 输入路径前往，cmd+a 全选，cmd+c / cmd+v 复制粘贴。"
         var navigationHinted = false
         var silentSteps = 0
@@ -321,7 +324,11 @@ public final class Loop {
                     if case .reject(let reason)? = verdict {
                         session.append(history: HistoryItem(a: historyAction(done, table: table),
                                                             r: "FAILED: verify_failed"))
-                        prepend("验证驳回：\(reason)。请执行未完成的下一步动作，不要再次输出 done；确实无法继续时才输出 fail", to: session)
+                        let lowerTask = task.lowercased()
+                        let exportHint = lowerTask.contains("xlsx") || lowerTask.contains("excel")
+                            ? "；Numbers 表格改动不会自动写回 .xlsx，cmd+s 无效：请 open \"终端\" 后在终端执行 osascript -e 'tell application \"Numbers Creator Studio\" to export front document to POSIX file \"/完整路径/文件名.xlsx\" as Microsoft Excel' 导出覆盖"
+                            : ""
+                        prepend("验证驳回：\(reason)。请执行未完成的下一步动作，不要再次输出 done\(exportHint)；确实无法继续时才输出 fail", to: session)
                         rejected = true
                         blockedDones += 1
                         if blockedDones >= deps.config.loop.noProgressLimit {
@@ -403,7 +410,7 @@ public final class Loop {
                 }
             }
 
-            if ctx.sawValidLine {
+            if ctx.sawNonSayAction {
                 silentSteps = 0
             } else {
                 silentSteps += 1
@@ -412,6 +419,11 @@ public final class Loop {
                 emit("no_progress: model returned no actions")
                 session.set(status: .failed)
                 return TaskResult(outcome: .noProgress, steps: step + 1, reason: "model returned no actions")
+            }
+            if !ctx.sawNonSayAction, step + 1 < deps.config.loop.maxSteps {
+                prepend("上一步只输出了说明（say）或没有有效动作，界面没有变化。下一步必须直接输出一个界面动作（如 click #N、type \"内容\"、press enter），不要只输出 say 或计划。",
+                        to: session)
+                emit("hint: interface action required")
             }
 
             // Repeats are judged on the intent, not the literal line: element
@@ -422,9 +434,17 @@ public final class Loop {
             if signature.isEmpty {
                 sameCount = 0
                 lastSignature = ""
+                prevSignature = ""
+                cycleCount = 0
             } else if signature == lastSignature {
                 sameCount += 1
             } else {
+                if !lastSignature.isEmpty, signature == prevSignature {
+                    cycleCount += 1
+                } else {
+                    cycleCount = 0
+                }
+                prevSignature = lastSignature
                 sameCount = 1
                 lastSignature = signature
             }
@@ -432,6 +452,11 @@ public final class Loop {
                 let hint = "同一组动作已连续 \(sameCount) 次重复且界面没有进展：换一种做法；导航可用键盘，cmd+↑ 回上一层，cmd+shift+g 前往文件夹。"
                 prepend(hint, to: session)
                 emit("repeat note: \(sameCount)x \(signature)")
+            }
+            if cycleCount == deps.config.loop.noProgressLimit {
+                prepend("动作在两个操作之间交替重复且界面没有进展：停止反复点击或检查已完成的界面。若任务要求的操作已经完成，下一步直接执行保存或导出（例如 open \"终端\" 运行导出命令）或输出 done；否则换一种完全不同的做法。",
+                        to: session)
+                emit("hint: alternating actions")
             }
             if sameCount >= deps.config.loop.noProgressLimit * 2 {
                 emit("no_progress: repeated actions")
@@ -467,6 +492,7 @@ public final class Loop {
             return .proceed
         }
         ctx.sawValidLine = true
+        if action.verb != .say { ctx.sawNonSayAction = true }
         if let n = action.elementNumber, ctx.table.resolve(n) == nil {
             emit("stale_target: #\(n)")
             ctx.session.append(history: HistoryItem(a: action.line, r: "FAILED: stale_target"))
@@ -543,7 +569,7 @@ public final class Loop {
         if action.changesScreen, ctx.stepActionTS < 0 { ctx.stepActionTS = started }
         let isTextFocus: Bool = {
             guard let n = action.elementNumber, let e = ctx.table.resolve(n) else { return false }
-            return ElementRole.textRoles.contains(e.role)
+            return ElementRole.focusRoles.contains(e.role)
                 && (action.verb == .click || action.verb == .double || action.verb == .focus)
         }()
         if isTextFocus { ctx.textFocusActions += 1 }

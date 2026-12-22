@@ -1,7 +1,7 @@
 # 客户端骨架（Client Skeleton）
 
 - 状态：骨架 / v0.9
-- 最后更新：2026-12-18
+- 最后更新：2026-12-22
 - 范围：本机进程的架构、模块边界、内部接口、提示词装配、动作语义、安全规则、日志与恢复
 - 权威性：本文档是**客户端架构与本地契约**的权威来源。跨端 HTTP/SSE 契约见 `docs/server-skeleton.md` §4；两者冲突时以服务端文档的 API 定义为准，并在同一提交内修正本文档引用。
 
@@ -245,7 +245,7 @@ client/
 | `pid` | int | 所属进程，执行时校验 |
 | `role` | string | `button` / `textfield` / `menuitem` / `link` / `checkbox` / `cell` / `row` / `image` … |
 | `label` | string | 可读标签，截断到 64 字符；自身无 `title` / `description` / `identifier` 时回退取子节点文本（最多两层） |
-| `value` | string | 当前值，截断到 60 字符；`secure=true` 时恒为空；文本类控件按 `ElementRole.displayValue` 剥掉开头重复的 `AXPlaceholderValue` 及零宽填充字符 |
+| `value` | string | 当前值，截断到 60 字符；`secure=true` 时恒为空；文本类控件按 `ElementRole.displayValue` 剥掉开头重复的 `AXPlaceholderValue` 及零宽填充字符；终端（`com.apple.Terminal`）前台窗口的 `textarea` 是例外，保留 `displayValue` 结果末尾最多 4000 字符并去掉首尾空白 |
 | `box` | [x, y, w, h] | 截图像素坐标 |
 | `center` | [x, y] | 盒子中心，截图像素；写入提示词只发这一对 |
 | `enabled` | bool | 是否可交互 |
@@ -266,9 +266,10 @@ ElementTable { id: string, frame_id: string, built_ts: int, elements: [Element] 
 - 遍历按窗口顺序、窗口内广度优先：先从当前窗口（`AXFocusedWindow`，缺失时取 `AXWindows` 的第一个）走完，再依次走后台窗口；每个窗口内部先取窗口层控件，再逐层下探。`ax.budget_ms` 到点或 `ax.max_nodes` 用尽即停，最多收 `ax.max_elements × 2` 条候选（留给去重），最终表最多 `ax.max_elements` 条。应用刚启动还没有窗口时，最多重试 3 次、每次间隔 150 ms；单次 AX 调用超时设为 250 ms，避免卡在忙的应用上。行、单元格这类自身没有名字的节点，标签取子节点文本；回填另有 250 ms 预算，没赶上就留空。某个窗口在预算内没找到任何可用控件（且不是被 `ax.max_nodes` / 时间截断）时，把「该窗口无控件」按 `ax.no_controls_ttl_ms` 缓存，期间直接返回空表，避免每步都为画布类应用白等 800 ms；一旦读到控件或窗口标题变化即失效。
 - 前台应用优先按系统级 AX 的 `AXFocusedApplication` 取 PID，再回退 `NSWorkspace.frontmostApplication`：主线程阻塞在采集等待时 `NSWorkspace` 的前台应用可能滞后，导致截图已是新应用而元素表仍是旧应用的树。
 - 遍历前对目标进程提升 `AXEnhancedUserInterface`（每个进程首次构建元素表时检查一次，未开启则设为 true 并等待 300 ms 让 Chromium/Electron 异步建树）：Chromium 类应用（浏览器与 Electron 客户端）只有在该标志为 true 时才填充 Web/内容无障碍树，否则表里只剩原生外壳，网页或聊天消息内容对模型不可见。
-- 浏览器（`com.google.Chrome` / `com.apple.Safari` / `com.microsoft.edgemac` / `com.brave.Browser` / `com.vivaldi.Vivaldi` / `company.thebrowser.Browser` / `org.chromium.Chromium`）只保留 `AXWebArea` 子树内的元素，标签页、书签栏、扩展、地址栏与后退/前进/刷新按钮不进表；页面没有 `AXWebArea` 元素时回退为全量元素表。Chrome 实测已能通过 `AXWebArea` 暴露网页链接、按钮、静态文本与价格。
+- 浏览器（`com.google.Chrome` / `com.apple.Safari` / `com.microsoft.edgemac` / `com.brave.Browser` / `com.vivaldi.Vivaldi` / `company.thebrowser.Browser` / `org.chromium.Chromium`）按窗口过滤：含 `AXWebArea` 的窗口只保留 `AXWebArea` 子树内的元素，标签页、书签栏、扩展、地址栏与后退/前进/刷新按钮不进表；不含 `AXWebArea` 的窗口（如 Chrome 的「保存」「打印」原生面板）保留全量元素表；存在焦点窗口且其产生了元素时只保留焦点窗口的元素，丢弃后台浏览器窗口，避免用户其它 Chrome 窗口污染当前任务。窗口内没有 `AXWebArea` 元素时回退为该窗口全量元素表。Chrome 实测已能通过 `AXWebArea` 暴露网页链接、按钮、静态文本与价格，`cmd+p` 后的原生保存窗口能暴露文件名输入框与「Save」按钮。
 - 同一控件被暴露多次时只保留一条：标签（`label`，为空时取 `value`）相同、且较小盒子的 80% 以上被另一盒子覆盖，视为同一个控件；保留顺序为 可编辑/可点击控件 > `cell` > `row` > 静态 `text`。典型来源是访达侧栏的 `row` + `cell` + 文本三份回声；不去重会占掉三分之一以上的 `ax.max_elements`。标签回填之后会再折叠一次：行/单元格从子节点继承标签后才与内部的链接、静态文本成为同标签重叠项，此时保留更可操作的那条（`link` > `cell` > `row` > `text`）；Safari 网页表格里同一行的 `AXCell` 与 `AXLink` 就是这样折叠成一条 `link` 的。
 - 图标视图里的文件是 `AXImage`：带非空标题（或描述）且暴露 `AXOpen` / `AXPress` 时进表，`role` 记为 `image`。列表视图里的同名文件则是 `cell`。
+- 终端（`com.apple.Terminal`）前台窗口的 `textarea` 是覆盖整个回滚缓冲的 `AXTextArea`：输出变长后其 `AXFrame` 顶部会超出屏幕（坐标越界），`frame.mapping.toShot` 会拒绝整个节点导致文本区不进元素表；提取时先把该节点 frame 裁剪到 `frame.mapping.display` 的可见范围再换算截图坐标，`value` 保留末尾最多 4000 字符（见字段表），让模型能从元素表直接读到最新命令输出。
 - 执行元素动作前必须重读该元素，`pid` / `role` / `label` / `box` 任一变化即返回 `stale_target`，不注入任何事件。`label` 为空表示「没读到」，不判 stale。
 - 元素已消失同样返回 `stale_target`；不允许用表里记住的坐标回退执行。
 
@@ -299,7 +300,8 @@ ElementTable { id: string, frame_id: string, built_ts: int, elements: [Element] 
 
 - 请求字段：`messages`、`temperature`、`top_p`、`max_tokens`、`stream=true`、`chat_template_kwargs: {"enable_thinking": false}`、`guided_grammar: ActionsGrammar.ebnf`、`stream_options: {"include_usage": true}`；不发 `model` / `n` / `response_format` / `guided_decoding` / `logprobs` / `structured_outputs`
 - 默认参数来自 `prompt.*`：`temperature=0.1`、`top_p=0.9`、`max_tokens=512`、`max_elements=120`、`history_limit=8`
-- system 规则包含多步骤推进与收尾约束（未完成全部要求不得 `done`；完成信息收集后若任务还要求发送/提交/转告，必须继续操作对应应用）、浏览器只操作网页内容并使用页面搜索框、在列表/搜索结果页用正数像素 `dy`（示例 300–600）的 `scroll` 查看后续条目而不点进详情页、`press cmd+[` 返回上一页、按截图坐标点击元素表未列出的控件、元素编号只能取当前 `[elements]` 中列出的编号（不得复用上一帧或编造编号，也不得写成 `#0`）、用 `say` 逐条记录截图中明确可见的条目且不得编造或混拼、`say` 会覆盖原笔记、按页面从上到下的顺序累积条目（每滚动一次先补录新出现的条目，不用后面的条目替换前面的，达到数量后停止滚动）、笔记与待发送消息保持简洁（每条只写序号、截短标题、价格与评分，总长 ≤ 300 字）、点击输入框后即使提示 `NO EFFECT` 也可继续 `type "内容"`、输入框为 `textfield` / `textarea` / `searchfield` 时用 `click #N` 后 `type "内容"` 并用 `press enter` 发送、带 `(focused)` 的控件当前已有输入焦点可直接 `type "内容"` 不必再点、目标会话未打开时先点击消息列表或搜索结果中的会话条目，聊天窗口已打开时直接输入底部输入框而不要点击窗口顶部的聊天标题/联系人名/头像等操作原则；`done` 校验提示词要求结合动作记录与前后两张图逐项核对任务要求
+- system 规则包含多步骤推进与收尾约束（未完成全部要求不得 `done`；完成信息收集后若任务还要求发送/提交/转告，必须继续操作对应应用；任务文本已说明当前状态完成并要求输出 `done` 时直接输出 `done`，不要为了确认再点保存、提交或加入类按钮）、动作语义（`move` 移动鼠标到目标悬停、`drag x1 y1 x2 y2` 拖拽、`focus #N` 只聚焦不点击不输入、`point` 只做位置高亮不移动鼠标不点击）、浏览器只操作网页内容并使用页面搜索框、在列表/搜索结果页用正数像素 `dy`（示例 300–600）的 `scroll` 查看后续条目而不点进详情页、`press cmd+[` 返回上一页、按截图坐标点击元素表未列出的控件、元素编号只能取当前 `[elements]` 中列出的编号（不得复用上一帧或编造编号，也不得写成 `#0`）、用 `say` 逐条记录截图中明确可见的条目且不得编造或混拼、`say` 会覆盖原笔记、按页面从上到下的顺序累积条目（每滚动一次先补录新出现的条目，不用后面的条目替换前面的，达到数量后停止滚动）、笔记与待发送消息保持简洁（每条只写序号、截短标题、价格与评分，总长 ≤ 300 字）、点击输入框后即使提示 `NO EFFECT` 也可继续 `type "内容"`、输入框为 `textfield` / `textarea` / `searchfield` 时用 `click #N` 后 `type "内容"` 并用 `press enter` 发送、带 `(focused)` 的控件当前已有输入焦点可直接 `type "内容"` 不必再点、目标会话未打开时先点击消息列表或搜索结果中的会话条目，聊天窗口已打开时直接输入底部输入框而不要点击窗口顶部的聊天标题/联系人名/头像等操作原则、Preview 调整亮度/饱和度用 `alt+cmd+c` 打开「调整颜色」面板（勿点检查器/旋转/移除背景）拖动曝光/饱和度滑块后 `cmd+s` 保存、访达逐个重命名后选中项可能仍是刚改名的文件（改下一个前按最新截图与元素表确认，批量改名可在终端用单条 `for` 命令）、每一步都必须包含操作界面的动作、勿连续多步只输出 `say`、终端先看截图底部当前输入行（已显示完整命令或正在等待执行只按 `press enter`，勿再 `type` 或 `ctrl+u`；输入行为空勿按 `ctrl+u`，无效果也勿重复按；终端停在续行提示（如 `for>`、`cmdand for>`）或引号未闭合时先 `press ctrl+c` 中断回到普通提示符；只有普通输入行确实粘着残留文字并出现 `command not found` 才按一次 `press ctrl+u`，下一步把整条命令放在一个 `type "..."` 里输入并紧接着 `press enter`，尽量同一步完成，勿拆成多次 `type`、带换行或反复叠加输入；找文件用 `mdfind -name` 或 `find ~/Desktop`，勿 `find /`；写剪贴板用 `printf '%s' '内容' | pbcopy`；执行后 `wait 1000` 查看输出；勿为简单任务安装第三方包）、读取 PDF 在终端用一条 `for f in 目录/*.pdf; do echo "=== $(basename "$f") ==="; osascript -l JavaScript -e 'function run(argv){ ObjC.import("PDFKit"); return ObjC.unwrap($.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(argv[0])).string); }' "$f" | awk 'NR<=13{ if(/@/)seen=1; print; next } /@/ && !seen { if(NR>14) print prev; print; exit } {prev=$0}'; done` 一次读取目录内全部 PDF（每篇输出前 13 行与邮箱行/跨行邮箱上一行，必须保留 `ObjC.import("PDFKit")` 且 `$f` 放在 JXA 单引号外，勿依赖 `pdftotext` 或第三方库）；终端 textarea 保留最新约 4000 字符可直接读取，不滚动终端、不依赖截图 OCR；第一作者取作者行最左边第一个姓名（忽略 →、*、上标等标记），邮箱按姓名拼音对应；生成或修改 `.xlsx` 直接在终端用 `osascript` 完成建表、写入与导出，不先 `open "Numbers Creator Studio"` 也不点 Numbers 界面：新建用 `set d to make new document`、`tell table 1 of sheet 1 of d`、`set value of cell "A1"`/`"B1"`/`"C1"` 写表头、数据从 `A2` 起逐行写、`export d to POSIX file "/完整路径/文件名.xlsx" as Microsoft Excel`（AppleScript 的 `A1` 导出后 Numbers 会在 xlsx 第一行附加表格名、表头落第 2 行、数据第 3 行起，校验兼容该 offset 1 布局）；值从 `[notes]` 原样写入，单位写 PDF 原文完整名称（含院系与学校全称，不简写），不改写邮箱；导出命令无输出、回到命令提示符即成功，下一步直接 `done`，勿反复 `press enter` 或重复执行命令；修改已有 `.xlsx` 时先 `osascript -e 'tell application "Numbers Creator Studio" to get name of every document'` 确认文档名，再 `osascript -e 'tell application "Numbers Creator Studio" to set value of cell "E3" of table 1 of sheet 1 of document 1 to "值或公式"'` 写每个目标单元格，最后 `osascript -e 'tell application "Numbers Creator Studio" to export front document to POSIX file "/完整路径/文件名.xlsx" as Microsoft Excel'` 覆盖导出），不要逐格点击界面；在 Numbers 界面里编辑已有 `.xlsx` 后按 `cmd+s` 不会写回原 `.xlsx`，填完表后同样要在终端执行一次上述导出命令覆盖目标文件（新建文件则写要保存的完整路径），提示 `ok` 后再 `done`（只填好单元格或只按过 `cmd+s` 还没导出时不能输出 `done`），也可用「文件」>「导出为」>「Excel…」导出；填完表格前不要打开终端或切换到其它应用，所有目标单元格填好、最后一个单元格按一次 `enter` 提交后下一步才 `open "终端"` 执行导出，不要反复点击已填好的单元格、不要重复按 `enter`、不要用 `cmd+s` 保存、也不要在导出前再检查表格，误提前切到终端先 `open "Numbers Creator Studio"` 回到文档；TextEdit 修改已有文档后必须 `cmd+s` 保存且标题栏不再显示「已编辑」；查找替换先点查找栏「替换」复选框展开两个输入框，上方为搜索框（可能残留旧搜索词）、下方为「替换为」框，用 `type #N` 整值写入要查找的词和新词、不要写反或重复追加，点「全部」后计数为 0 或正文改好即关闭查找栏直接保存，勿反复点「全部」「完成」或全选；Numbers 新建工作表用最顶部菜单栏的「插入」>「工作表」（或工作表标签栏左端加号），勿点窗口工具栏里的「插入」按钮（打开的是公式/求和下拉菜单）或右侧「复制工作表」，新表默认名如「工作表 1」，在右侧「工作表名称」文本框改名；新建表格默认带标题行和表头列，导出 xlsx 时左上角会多出一行表格名，填数据前先在右侧「表格」面板取消「标题行」「标题列」或确认表头与数据落在任务要求的单元格；新建工作簿可先 `press cmd+n` 选空白模板；计算合计/总和/平均值勿心算，用公式（如 `=SUM(A2:A20)`）或终端 `python3 -c`；Numbers 中从 xlsx 导入的时间列会被识别为日期/时间，直接对时间列 `SUM` 会显示「公式错误」，只填任务要求的单元格、不要修改任务没要求改的原有汇总单元格（即使显示公式错误），时间按小时求和用 `=SUM(HOUR(起始:结束))+SUM(MINUTE(起始:结束))/60` 再乘时薪（如 `=(SUM(HOUR(B3:B7))+SUM(MINUTE(B3:B7))/60)*F3`），也可直接填正确数值结果；单元格显示「公式错误」时点击该单元格直接 `type` 新公式再 `press enter` 替换；公式输入并按 `enter` 后若单元格已显示数值或「公式结果」说明已生效，不要再点击该单元格或公式编辑栏的「好」按钮，下一步直接 `open "终端"` 执行导出命令；表格单元格点击后即使提示 `NO EFFECT` 也可直接 `type`（单元格不在元素表时按截图坐标点击）；连续填一列时先点第一个目标单元格，之后 `type` + `press enter` 让选中项自动下移，不要重新按编号选下一格；单元格显示「正在编辑」时直接 `type` + `press enter`，不要再次点击；`done` 校验提示词要求结合动作记录与前后两张图逐项核对任务要求，任务未指定条目数量时以动作记录中实际读取并写入/导出的条目数为准、不得猜测或脑补屏幕上不存在的文件或条目，修改或保存本地文件的任务必须能在动作记录中看到保存/导出证据（如 `cmd+s`、导出覆盖目标文件），只改完界面没有保存时输出 `reject`；Numbers 表格任务必须能看到导出覆盖目标 `.xlsx` 的动作记录，Numbers 里的 `cmd+s` 不算保存到 `.xlsx`，只有 `cmd+s` 时输出 `reject`
+- system 规则另含本轮补充的 Chrome、TextEdit、终端与作者表约束：Chrome 用 `press cmd+l` 聚焦地址栏后输入网址（不要点右上角坐标）、打开密码管理用 `chrome://password-manager/passwords`、网页保存 PDF 用 `cmd+p` 后在原生「Save」窗口用 `cmd+shift+g` 输入绝对路径保存；TextEdit 修改后 `cmd+s` 直到「已编辑」消失、编辑后编号整体变化需按最新表操作、查找替换后可直接保存（查找栏可保持打开）、段落对齐在光标已位于标题段落时直接点「居中对齐」且不反复点击正文、字体用 `cmd+t` 或终端 `textutil -convert txt` + `textutil -convert rtf -font "Times New Roman"`、导出 PDF 点最顶部菜单栏「文件」>「导出为PDF…」且不点窗口左上角红黄绿按钮；终端递归复制用 `find ... -print0 | xargs -0 -I{} cp {} 目标/` 或 `-exec ... +`，不要用 `-exec ... \;`；作者表读完 PDF 后立即用一条 `type "osascript ..."` + `press enter` 建表导出，不要用 `say` 复述或输出空响应
 - 单次请求最多 1 张图（`done` 校验为 2 张）；图片长边 ≤ 1280（服务端上限 1600）
 - `session` / `step` / `frame_id` 只进客户端日志，不发给服务端
 - 图像不带尺寸字段：模型按解码后的 JPEG 像素理解坐标，元素中心点与图像同一坐标系
@@ -365,7 +367,7 @@ ElementTable { id: string, frame_id: string, built_ts: int, elements: [Element] 
 |---|---|
 | `id` | 会话 ID |
 | `task` | 原始任务文本 |
-| `notes` | 会话笔记，≤ 800 字符；模型输出 `say "..."` 时整体更新为文本；客户端在检测到重复无效动作、点到不可用元素、前台窗口变化或 `done` 校验驳回时，会在开头前置一条操作提示（含 `验证驳回：<原因>`、`当前窗口：<title>` 与键盘路径） |
+| `notes` | 会话笔记，≤ 800 字符；模型输出 `say "..."` 时整体更新为文本；客户端在检测到重复无效动作、两步交替重复、当步只有 `say`、点到不可用元素、前台窗口变化或 `done` 校验驳回时，会在开头前置一条操作提示（含 `验证驳回：<原因>`、`当前窗口：<title>`、键盘路径、下一步须输出界面动作与收尾/导出提醒） |
 | `step` | 当前步数 |
 | `history` | 最近 8 步的 `(a, r)` 文本：`a` 为动作原文加元素语义（如 `click #1 [button "保存" @820,78]`）；`r` 固定为 `ok` / `FAILED: <原因>`（含 `verify_failed`、`stream_error`）/ `DENIED: <规则>` / `DECLINED` / `parse_error: <细节>`，动作后屏幕无变化时追加 `NO EFFECT: screen did not change` |
 | `input_lock` | 是否持有输入锁 |
@@ -501,7 +503,7 @@ def handle_line(line):
 
 要点：
 
-- 只执行**完整行**。空回复或只有无法解析的行：用 `temperature=0` 重试一次；仍无有效行计入静默步。`finish_reason=length` 或缺失时丢弃未换行尾行，只有 `stop` 才 flush 尾行。
+- 只执行**完整行**。空回复或只有无法解析的行：用 `temperature=0` 重试一次；仍无有效行计入静默步；本步只有 `say`（没有任何 `say` 之外的有效动作行）同样计入静默步。`finish_reason=length` 或缺失时丢弃未换行尾行，只有 `stop` 才 flush 尾行。
 - `capture.latest` 优先返回采集时刻晚于 `after` 的帧；若屏幕没有变化、等待到 `wait_ms` 仍无新帧，则返回环形缓冲中的最新帧（动作没有引起画面变化时即动作前那一帧），只有缓冲为空才返回 `None`。这样静态页面不会因 `heartbeat_s` 与等待窗口同为 1 s 的竞态白丢一步。
 - 边收边执行，一条执行完再处理下一行；`done` 挂起为 `pendingDone` 并停止当前流，`fail` 执行后挂起并停止当前流。
 - `stale_target` 或超出 `MAX_ACTIONS`（`loop.max_actions_per_step`，默认 3，客户端本地截断）后停止取新动作，本步剩余输出只读不执行。模型引用了当前元素表中不存在的编号时（`#N` 无法在 `table` 中解析），历史记 `FAILED: stale_target`，并把「元素 #N 不在当前元素表中：只能使用 [elements] 里列出的编号，或改用 click x y 按截图坐标点击。」前置到 `notes` 供下一步纠偏。安全门的批量确认阈值仍用 `gate.actionsThisStep` 计数。
@@ -512,18 +514,18 @@ def handle_line(line):
 - 稳定期由变化门控判定：动作后调用 `capture.mark_action`，先保证距首个动作开始至少经过 `settle_quiet_ms`（避免应用尚未重绘就判定「无变化」），再等亮度网格连续 `settle_quiet_ms` 无变化，或到 `settle_max_ms` 上限，再取下一帧；不使用固定 sleep。
 - `done` 不立即信任：`loop.verify_before_done=true` 时始终校验（本会话尚未执行过动作也校验），客户端先 `markAction(now)`、等 `after` 帧（`latest(after: now, waitMs: 800)`，回退当前帧），`before` 取最后一个动作所依据的帧（回退当前帧），`actions` 取本会话动作列表尾部 24 条（为空时写 `(无)`）；发一次非流式 `POST /v1/chat/completions`（`PromptBuilder.verifyRequest`：单条 `user`，`content` 依次为 text、before 图、after 图；`temperature=0`、`max_tokens=prompt.verify_max_tokens`（默认 64）、`enable_thinking=false`、`guided_grammar=ActionsGrammar.verifyEBNF`）。`VerifyParser` 取首个非空行首词（大小写不敏感，去成对引号并反转义）：
   - `ok`：通过，`emit("verify ok")`；
-  - `reject`：拦截 `done`，历史追加 `FAILED: verify_failed`，`notes` 前置 `验证驳回：<reason>。请执行未完成的下一步动作，不要再次输出 done；确实无法继续时才输出 fail`，`blockedDones++`；达到 `no_progress_limit` 次记录后以 `outcome=failed`、原因 `verification rejected done N times` 结束，否则继续下一步；
+  - `reject`：拦截 `done`，历史追加 `FAILED: verify_failed`，`notes` 前置 `验证驳回：<reason>。请执行未完成的下一步动作，不要再次输出 done；确实无法继续时才输出 fail`（任务文本含 `xlsx`/`excel` 时在中间追加 Numbers 导出提示：`Numbers 表格改动不会自动写回 .xlsx，cmd+s 无效：请 open "终端" 后在终端执行 osascript -e 'tell application "Numbers Creator Studio" to export front document to POSIX file "/完整路径/文件名.xlsx" as Microsoft Excel' 导出覆盖`），`blockedDones++`；达到 `no_progress_limit` 次记录后以 `outcome=failed`、原因 `verification rejected done N times` 结束，否则继续下一步；
   - `unknown` / 空 / 无法解析 / 请求异常（含 429/503/504 重试耗尽）：按「无结论」fail-open，`emit("verify skipped: ...")` 或 `verify error`，`done` 照常生效；
-  - 校验提示词要求结合动作记录与前后两张图逐项核对任务要求；多步骤/跨应用任务中动作记录作为此前步骤的证据，避免只看最后一张图误判。
+  - 校验提示词要求结合动作记录与前后两张图逐项核对任务要求；多步骤/跨应用任务中动作记录作为此前步骤的证据，避免只看最后一张图误判；修改或保存本地文件的任务必须能在动作记录中看到保存/导出证据（如 `cmd+s`、导出覆盖目标文件），否则输出 `reject`。
 - 通过校验的 `done` 记一条 `ActionResult(status:"ok", via:"noop")`，`raw`/`actions` 含本步已执行行加 `done` 行，落盘后 `session.status=done`，返回 `outcome=done`，`reason=done.text`。
 - `fail` 执行后落盘本步并返回 `outcome=failed`，`reason=fail.text`。
 - 流内 `error` chunk 或传输异常：`emit("stream error: ...")`，历史追加 `{a:"", r:"FAILED: stream_error"}`，本步不再用 `temperature=0` 重试；若已执行动作则退避 200 ms，下一步重新观测，已执行动作不重放。
 - 等待用户确认期间若收到停止请求（急停或 `Loop.stop`），UI confirmer 立即以拒绝唤醒 `confirm`，随后检查会话 generation 与 `stopping` 状态并返回 `outcome=stopped`，不再执行同一步剩余动作。暂停中收到的剩余动作作废，恢复后从下一步重新观测。壳通过 `loop.onEvent` 渲染时间线与结果。
 - 同一会话同一时刻只有一个在飞请求；生成流、校验请求、取消都经 `ModelClient` 串行。停止/急停时 `transport.cancel()` 关闭连接，网关会 abort 上游生成。
-- 无变化反馈：本步执行过会改变屏幕的动作（`click` / `double` / `right` / `drag` / `scroll` / `type` / `select` / `append` / `press` / `open`）且最后一个动作结果为 `ok` 时，稳定期结束后用 `capture.changed(since: 首个改屏动作开始时刻)` 判定（`say` 等不改屏动作不设置该时间戳，避免同一步里先 `say` 再 `open` 时拿 `say` 的时间戳判 `open` 的画面变化而误报 `NO EFFECT`）；纯 `scroll` 步且动作前元素表非空时改用前后元素表的视口签名（角色 + 标签 + 值 + 取整中心点）是否变化来判定，避免轮播、计时器等动态像素把原地滚动误判为有变化。本步只包含对文本输入控件（`textfield` / `textarea` / `searchfield` / `combobox`）的 `click` / `double` / `focus` 时跳过该判定（聚焦空输入框通常不产生像素变化，避免误导模型反复点击输入框）。没有变化就给本步最后一条历史追加 `NO EFFECT: screen did not change`，让模型下一步换做法。同一意图（动词 + 元素角色与标签 + 按键 + 文本，忽略每帧变化的元素编号与坐标；`scroll` 只取 `dy` 数值、忽略目标元素与坐标）连续 `no_progress_limit` 步都没有引起变化时，`outcome=no_progress` 提前结束。该判定是启发式的：用户移动鼠标、光标闪烁或时钟控件也会算作变化，只用于提示与早停，不作为动作成功与否的凭据。
+- 无变化反馈：本步执行过会改变屏幕的动作（`click` / `double` / `right` / `drag` / `scroll` / `type` / `select` / `append` / `press` / `open`）且最后一个动作结果为 `ok` 时，稳定期结束后用 `capture.changed(since: 首个改屏动作开始时刻)` 判定（`say` 等不改屏动作不设置该时间戳，避免同一步里先 `say` 再 `open` 时拿 `say` 的时间戳判 `open` 的画面变化而误报 `NO EFFECT`）；纯 `scroll` 步且动作前元素表非空时改用前后元素表的视口签名（角色 + 标签 + 值 + 取整中心点）是否变化来判定，避免轮播、计时器等动态像素把原地滚动误判为有变化。本步只包含对文本输入类或表格单元格（`textfield` / `textarea` / `searchfield` / `combobox` / `cell`，即 `ElementRole.focusRoles`）的 `click` / `double` / `focus` 时跳过该判定（聚焦空输入框通常不产生像素变化，避免误导模型反复点击输入框）。没有变化就给本步最后一条历史追加 `NO EFFECT: screen did not change`，让模型下一步换做法。同一意图（动词 + 元素角色与标签 + 按键 + 文本，忽略每帧变化的元素编号与坐标；`scroll` 只取 `dy` 数值、忽略目标元素与坐标）连续 `no_progress_limit` 步都没有引起变化时，`outcome=no_progress` 提前结束。该判定是启发式的：用户移动鼠标、光标闪烁或时钟控件也会算作变化，只用于提示与早停，不作为动作成功与否的凭据。
 - `check_no_progress`：三条独立判定，任一命中即 `no_progress` 终止（`session.status = failed`）。
-  - 静默步：连续 `no_progress_limit`（默认 3）步模型没有给出任何解析成功的动作行（只回空、非法行或 `say` 之外无动作）。判定依据是「有没有有效动作行」，与帧是否变化无关。
-  - 重复步：只看动作意图，不看帧 `hash`，也不看元素编号。连续 `no_progress_limit` 步意图序列完全相同（例如 `type` 打向同一角色的同一标签字段，编号每帧变化也算同一意图）时，把一条提示前置到 `notes` 供下一步回传；连续 `2 × no_progress_limit` 步仍重复则 `no_progress` 终止。
+  - 静默步：连续 `no_progress_limit`（默认 3）步模型没有给出任何 `say` 之外的有效动作行（只回空、非法行，或只有 `say` 而没有操作界面的动作）。判定依据是「有没有非 `say` 的有效动作行」，与帧是否变化无关。
+  - 重复步：只看动作意图，不看帧 `hash`，也不看元素编号。连续 `no_progress_limit` 步意图序列完全相同（例如 `type` 打向同一角色的同一标签字段，编号每帧变化也算同一意图）时，把一条提示前置到 `notes` 供下一步回传；连续 `2 × no_progress_limit` 步仍重复则 `no_progress` 终止。两步交替重复（意图按 `A → B → A → B …` 循环达到 `no_progress_limit` 次）时前置提示停止反复点击/检查已完成界面，若任务操作已完成则直接保存、导出或 `done`，否则换一种做法；仅提示不终止。
   - 无效步：会改变屏幕的动作连续 `no_progress_limit` 步都没有带来任何画面变化，见上一条。
 
 ## 7. 动作 DSL（权威定义）
@@ -543,7 +545,7 @@ def handle_line(line):
 | `append` | `"text"` 或 `#id "text"` | 追加文本：聚焦后 `Cmd+Down` 到末尾再输入，保留原内容 | 否 | 视内容 |
 | `focus` | `#id` | 聚焦元素，不点击、不输入 | 是 | 否 |
 | `press` | 键组合 | 按键 | 否 | 视按键 |
-| `open` | 应用名、文件夹名或路径 | 打开应用或文件夹，不产生输入事件；单段名称先匹配已知文件夹，再在 home / Desktop / Documents / Downloads 下查找同名目录；不接受 URL 与 shell 片段 | 是 | 未知应用或目录时 |
+| `open` | 应用名、文件夹名或路径 | 打开应用或文件夹，不产生输入事件；单段名称先匹配已知文件夹，再在 home / Desktop / Documents / Downloads 下查找同名目录；应用名依次匹配 `/Applications`、`/Applications/Utilities`、`/System/Applications`、`/System/Applications/Utilities`、`~/Applications` 下的 `.app`、内置本地化系统应用别名（`终端`/`Terminal`、`文本编辑`、`预览`、`计算器`、`备忘录`）和正在运行应用的本地化名称；需要激活时等待目标应用成为前台后才返回；不接受 URL 与 shell 片段 | 是 | 未知应用或目录时 |
 | `wait` | `ms` | 等待 | 是 | 否 |
 | `point` | `#id` 或 `x y` | 仅高亮，不动作 | 是 | 否 |
 | `say` | `"text"` | 过程反馈，展示给用户 | 是 | 否 |
@@ -632,7 +634,7 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 #3 button "提交" (disabled) @640,700
 ```
 
-只发中心点与名称/值，不发宽高；名称与值各截断到 60 字符。`secure=true` 的输入框只上报存在，不上报值，其子树不读取。装饰标记的顺序固定为 `(disabled)`、`(focused)`，均位于 `@x,y` 之前；`(focused)` 表示该控件当前持有输入焦点（直接 `type` 即可输入）。文本类元素的值由 `ElementRole.displayValue` 剥掉 `AXPlaceholderValue` 占位文本后显示，`type #N` 写值前使用同一函数，保证看到的与写入的一致。
+只发中心点与名称/值，不发宽高；名称与值各截断到 60 字符（终端前台窗口 `textarea` 的 `value` 保留末尾最多 4000 字符，见 §4.2）。`secure=true` 的输入框只上报存在，不上报值，其子树不读取。装饰标记的顺序固定为 `(disabled)`、`(focused)`，均位于 `@x,y` 之前；`(focused)` 表示该控件当前持有输入焦点（直接 `type` 即可输入）。文本类元素的值由 `ElementRole.displayValue` 剥掉 `AXPlaceholderValue` 占位文本后显示，`type #N` 写值前使用同一函数，保证看到的与写入的一致。
 
 元素表原始上限 `ax.max_elements`（120），按「焦点窗口优先、面积降序」截断；写入提示词时 `PromptBuilder` 再按 `prompt.max_elements`（默认 120）截断，超出时末行标注「共 N 个元素，仅列出前 M 个」。表内编号按窗口、行、列阅读顺序分配（见 §4.2）。该文本块与当前帧一一对应，编号只在当前截图内有效，客户端不跨帧复用编号。
 
@@ -680,12 +682,12 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 - 事件源用私有状态，`localEventsSuppressionInterval=0`，避免用户输入后 250 ms 内的合成事件被系统压制
 - 文本走 unicode 事件，与键盘布局无关，每个字符单独投递一对 keyDown/keyUp（多字符放在同一个 `CGEvent` 里只会被 AppKit 消费首字符）；快捷键走物理键码；拖拽必须插值（≥ 8 段，段间约 12 ms），否则应用识别不到拖动
 - 按住状态只记录**真正投递成功**的事件；注入失败、用户中断、会话停止三处都必须 `input.release_all()`，先释放鼠标键，再按按下顺序逆序释放按键
-- 元素命令顺序：重读快照校验 → `click` 对非文本输入类元素尝试 `AXPress`，文本输入类（`textfield` / `textarea` / `searchfield` / `combobox`）跳过 `AXPress` 直接真实点击元素中心以置入光标；`focus` 先试 `AXFocused`，失败回退真实点击；其它情况回退到元素当前中心的真实点击
+- 元素命令顺序：重读快照校验 → `click` 对非文本输入类元素尝试 `AXPress`，文本输入类（`textfield` / `textarea` / `searchfield` / `combobox`）与表格单元格（`cell`，即 `ElementRole.focusRoles`）跳过 `AXPress` 直接真实点击元素中心以置入光标或选中单元格（Numbers 的单元格 `AXPress` 返回成功但不会选中，导致后续 `type` 落空）；`focus` 先试 `AXFocused`，失败回退真实点击；其它情况回退到元素当前中心的真实点击
 - `type #N` 顺序：单行文本控件直接写 `AXValue` 为给定文本；其它文本目标写 `AXSelectedText` → 写 `AXValue` → 在 `input.ax_type_settle_ms` 内轮询读回确认，确认失败才回退键盘事件。写入前用 `AXPlaceholderValue`（缺失时为空）剥掉 `AXValue` 开头的占位文本副本（含零宽字符），避免飞书等 Web 编辑器把占位文案当成真实内容写进输入框。单行控件不依赖选区，避免应用只预选部分文本时残留旧内容；AX 写值失败时先 `cmd+a` 选中旧值再走键盘输入，避免追加
 - `select #N "option"`：先尝试写 `AXValue` 并读回；`combobox` 读回匹配后还要真实点击控件中心并按 Return 提交，返回 `ax-select+commit`，因为 TextEdit 的「字体大小」这类控件接受 AX 值但不把格式应用到文档；否则在子项里按 label 精确匹配、再按包含匹配并 `AXPress`；下拉未展开时先 `AXPress` 展开、等 150 ms 再读。找不到时返回 `select_not_found: <前 8 个可选 label>`，不按坐标盲点；展开后失败会尽力用 `AXCancel` 收起菜单
 - `append`：聚焦元素后由事件规划先发 `Cmd+Down` 到文本末尾，再走 unicode 输入，保留原内容；聚焦失败返回 `append_failed: focus`。该路径依赖 App 对 `Cmd+Down` 的解释，失败按普通执行错误回传
 - 点击节奏：`input.click_hover_ms` 在移到目标后、按下前插入等待；`input.click_hold_ms` 在按下与抬起之间插入等待。默认 0，用于悬停才展开的菜单或需要按住时长的控件
-- `open` 不产生输入事件：应用走 `NSWorkspace.openApplication`，文件夹固定用 Finder 打开，5 s 超时返回 `open_timeout`。文件夹参数按 `POSIX 路径 → 已知文件夹名 → home/Desktop/Documents/Downloads 下的同名目录 → 应用名` 顺序解析，单段名称可直达用户目录树里的文件夹
+- `open` 不产生输入事件：应用走 `NSWorkspace.openApplication`，文件夹固定用 Finder 打开，5 s 超时返回 `open_timeout`。文件夹参数按 `POSIX 路径 → 已知文件夹名 → home/Desktop/Documents/Downloads 下的同名目录 → 内置本地化系统应用别名 → 应用目录中的 `.app` → 运行中应用本地化名称` 顺序解析，单段名称可直达用户目录树里的文件夹；系统应用未运行（如刚关闭 Terminal 窗口）时仍能解析 `open "终端"`。需要激活时，打开回调拿到 `NSRunningApplication` 后调用 `activate(options: [.activateAllWindows])`，轮询 `NSWorkspace.frontmostApplication` 直到目标 PID 成为前台（最多 1.5 s，再等 200 ms）才返回，避免 `open "终端"` 返回后下一帧仍显示旧应用
 
 ### 8.5 用户优先的实现
 
@@ -787,9 +789,9 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 | stream 内 error chunk | 抛 `InferenceError.stream`，按流中断处理（同上） |
 | `done` 校验返回 `reject` | 拦下 `done`，历史记 `FAILED: verify_failed`，`notes` 前置 `验证驳回：<reason>`，继续下一步；连续 `no_progress_limit` 次以 `failed` 结束 |
 | `done` 校验返回 `ok` / `unknown` / 空 / 无法解析 / 请求异常 | 仅 `ok` 直接通过；其余按无结论 fail-open，`done` 照常生效，日志记 `verify skipped` / `verify error` |
-| 空回复或只有非法行 | 用 `temperature=0` 重试一次；仍无有效动作行计入静默步 |
+| 空回复或只有非法行 | 用 `temperature=0` 重试一次；仍无有效动作行计入静默步；本步只有 `say` 而无其他动作也计入静默步 |
 | 动作执行失败 | 结果回传，让模型下一步自行修正；连续 3 次同类失败升级确认 |
-| 无进展 | 连续 3 步无有效动作行、动作序列重复，或会改变屏幕的动作连续 3 步没有引起画面变化 → 写提示 / `no_progress` 终止 |
+| 无进展 | 连续 3 步没有 `say` 之外的有效动作行（含只有 `say`）→ 每步前置「下一步必须输出界面动作」提示，连续 3 步终止；动作序列重复、两步交替重复（仅提示）或会改变屏幕的动作连续 3 步没有引起画面变化 → 写提示 / `no_progress` 终止 |
 | 进程崩溃 | `recorder` 为追加式，启动时检测未完成会话并提供续跑或丢弃 |
 | 会话重复 | `action_id` 去重表 TTL 10 分钟，重复动作标记 `skipped` |
 
@@ -815,7 +817,7 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 
 失败分类固定为四类，便于定位：定位错、理解错、执行错、验证错。
 
-自检：`cd client && swift run self-check` 跑纯逻辑检查（坐标换算、变化门控、元素表与 stale、DSL、动作文法与校验、提示词组装、流式行缓冲、SSE 与 chunk 映射、配置、基准评分、主循环），全绿时退出码 0；2026-12-18 为 579 项通过。Command Line Tools 不带 XCTest，因此检查以普通可执行目标实现；迁移到 Xcode 后可平移为 XCTest。
+自检：`cd client && swift run self-check` 跑纯逻辑检查（坐标换算、变化门控、元素表与 stale、DSL、动作文法与校验、提示词组装、流式行缓冲、SSE 与 chunk 映射、配置、基准评分、主循环），全绿时退出码 0；2026-12-22 为 631 项通过。Command Line Tools 不带 XCTest，因此检查以普通可执行目标实现；迁移到 Xcode 后可平移为 XCTest。
 
 ### 13.1 与服务端联调结论（2026-12-17）
 
@@ -921,3 +923,13 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 | 2026-12-18 | §7.1 / §7.4：`click` 对文本输入类元素不再走 `AXPress`，改为真实点击；`type #N` 写 AX 值前按 `AXPlaceholderValue` 剥掉占位文本；§6：稳定期增加距动作至少 `settle_quiet_ms` 的宽限，本步只聚焦文本输入控件时跳过 `NO EFFECT` 判定；§4.3 system 规则补按顺序累积条目、输入框 `click #N` + `type "内容"` + `press enter` 与勿点聊天标题等说明 | 飞书聊天输入框暴露 `AXPress` 但点击无效且 `AXValue` 含占位文案：`click #100` 连续 3 次 `NO EFFECT` 触发 `no_progress`，`type #100` 把占位文本写进输入框；`press enter` 发送后 5 ms 内即判无变化导致模型以为发送失败并继续乱点 |
 | 2026-12-18 | §4.2 遍历前对目标进程提升 `AXEnhancedUserInterface`（每进程一次，新提升时等待 300 ms）；`Element` 新增 `focused` 字段、元素表行追加 `(focused)` 标记、文本类 `value` 按 `ElementRole.displayValue` 剥掉占位文本（`type #N` 写值复用同一函数）；§7.4 / §11 同步 | 飞书重启后 AX 树只剩 21 个原生外壳元素，聊天列表、消息文本与输入框对模型不可见；Electron/Chromium 应用需该标志才填充内容无障碍树；输入框占位文本被当成真实内容展示 |
 | 2026-12-18 | §6：无变化判定的动作时间戳改由首个改屏动作设置（`say` 等不改屏动作不设置）；引用不存在编号的 `stale_target` 在 `notes` 前置可用编号/坐标点击提示；`done` 校验 `actions` 从尾部 8 条扩到 24 条；§4.3 system 规则明确编号只能取当前 `[elements]`、不得编造 `#0`、`(focused)` 控件可直接 `type`、目标会话未打开先点会话条目而已打开时勿点顶部标题/联系人名/头像；§13 自检 579 项 | 飞书实跑中同一步 `say` + `open "飞书"` 误报 `NO EFFECT`（拿 `say` 的时间戳比较画面）；模型在飞书中反复点聊天标题打开资料卡，并在元素表为空时连续编造不存在的编号；跨应用多步骤任务的动作记录 8 条不足以让校验看到早期步骤 |
+| 2026-12-21 | §4.3 system 规则补 `move` / `drag` / `focus` / `point` 语义与「已完成并要求 done 时不再点保存/提交/加入按钮」；§13 自检 584 项；`PromptChecks` 补对应断言 | stepbench 112 用例首跑中 6 个 `move` 用例被模型输出为 `point`（prompt 未定义 `move` 且把 `point` 描述为只标记位置），`shop-done` / `textedit-done` 在可见操作按钮时误点按钮 |
+| 2026-12-21 | §4.3 system 规则补 Preview 调整颜色面板（`alt+cmd+c`、曝光/饱和度、`cmd+s`）、访达重命名选中项与批量改名、终端单行命令/`mdfind`/`pbcopy`/`wait`/勿装包、Numbers 导出 `.xlsx` 与表格单元格编辑（`NO EFFECT` 后直接 `type`、连续列 `type` + `press enter` 下移、`正在编辑` 时勿再点）；§6 / §8.4 表格单元格加入 `ElementRole.focusRoles`：`click` 跳过 `AXPress` 直接真实点击、聚焦类点击跳过无变化判定；§13 自检 591 项；`PromptChecks` 补对应断言 | fullbench 首轮基线（4/12）复盘：Preview 用例模型误点检查器或旋转；访达批量改名选中项错位；剪贴板用例 `find /` 卡住且命令拆步；Numbers 用例因 `open -na --args` 打开方式导致画布空白，修复后单元格 `AXPress` 返回成功但未选中导致后续 `type` 落空、模型反复点击同一单元格 |
+
+| 2026-12-21 | §4.3 system 规则补：每步必须有操作界面的动作、勿连续多步只输出 `say`；终端先看当前输入行、残留或 `command not found` 先 `press ctrl+u` 再整条输入；PDF 用 `PDFKit` JXA 或用「预览」；TextEdit `cmd+s` 保存与查找替换收尾；Numbers 应用名 `Numbers Creator Studio`、已有 `.xlsx` 改后须「文件」>「导出为」>「Excel…」→「保存…」→ `cmd+shift+g` →「导出」→「替换」、新建工作表用「插入」>「工作表」勿点「复制工作表」、合计用公式勿心算、时长按天存储用 `=D3*24*F3`、公式错误时直接 `type` 新公式；§6「静默步」改为「没有 `say` 之外的有效动作行」（只回 `say` 也计入），同步 §6 容错表与 §3 容错行；`Loop` 新增 `StepContext.sawNonSayAction`；§13 自检 605 项；`PromptChecks` / `LoopChecks` 补对应断言 | fullbench 第二轮复盘（6/12，falseDone 1）：Numbers 三例均未把改动导出写回原 `.xlsx`，`unique-names` 已填对却 verify 失败；`time-product` 脑算公式被报「公式错误」后反复点单元格；`netincome` 大量只发 `say`、误点「复制工作表」且心算求和错误；`textedit-replace-text` 替换后连点「全部」且从未 `cmd+s`；`secret-path-clipboard` 重复 `type` 把命令叠加成 `command not found`；`authors-table` 无 `pdftotext` 时反复 `say` 且 `open "Numbers"` 解析失败 |
+| 2026-12-21 | §4.3 system 规则把 Numbers 导出改为终端 `osascript -e 'tell application "Numbers Creator Studio" to export front document to POSIX file "/完整路径/文件名.xlsx" as Microsoft Excel'` 一次导出覆盖（保留菜单路径作为备选），明确 `cmd+s` 不会写回 `.xlsx` 且填好单元格或只按过 `cmd+s` 不得 `done`；终端规则改为已显示完整命令只按 `press enter`、空输入行勿按 `ctrl+u`、`for>`/引号未闭合等续行提示先 `press ctrl+c`、只有 `command not found` 残留时才清行并把 `type` + `press enter` 放同一步；`done` 校验要求本地文件保存/导出证据且 Numbers 任务只有 `cmd+s` 时 `reject`；`Loop` 对任务文本含 `xlsx`/`excel` 的校验驳回追加 Numbers 导出提示；`OpenTarget` 补本地化系统应用别名（`终端`/`Terminal`、`文本编辑`、`预览`、`计算器`、`备忘录`）；§6 静默步含仅 `say` 的步；§7.1 / §7.4 同步；§13 自检 612 项；`PromptChecks` / `LoopChecks` 补对应断言 | fullbench 第二轮复盘（基线 6/12，`falseDone=1`）：Numbers 三例均未把改动导出写回原 `.xlsx`，`unique-names` 已填对却 verify 失败；`time-product` 公式报「公式错误」后反复点单元格；`netincome` 大量只发 `say`、误点「复制工作表」且心算错误；`textedit-replace-text` 替换后连点「全部」且从未 `cmd+s`；`secret-path-clipboard` 重复 `type` 把命令叠加成 `command not found`；`authors-table` 无 `pdftotext` 时反复 `say` 且 `open "Numbers"` 解析失败；回测中 `ctrl+u` 指引过强导致终端的访达用例连续 `ctrl+u` 触发无进展守卫，已改为仅在有残留文字时清行并支持 `ctrl+c` 退出续行提示，回测 8/12、`falseDone=0`、无回归 |
+
+| 2026-12-21 | §4.3 system 规则补：Numbers 修改已有 `.xlsx` 优先终端 `osascript` 确认文档、`set value of cell` 直写单元格并 `export` 覆盖（不要逐格点击界面）；填完表格前勿切终端、填好并提交后下一步才 `open "终端"` 导出、勿反复点已填单元格/按 enter/用 `cmd+s`；时间列 SUM 报「公式错误」时用 `SUM(HOUR(...))+SUM(MINUTE(...))/60` 乘时薪或直接填数值、勿改无关汇总单元格；新建工作表用最顶部菜单栏「插入」>「工作表」并取消标题行/标题列；公式显示数值或「公式结果」即生效、勿再点单元格或公式栏「好」；TextEdit 查找栏先展开「替换」，上方搜索框/下方「替换为」框用 `type #N` 整值写入、勿写反或叠加；`Loop` 静默步后前置「下一步必须输出界面动作」提示，新增两步交替重复（`A→B→A→B` 达 `no_progress_limit`）收尾提示（仅提示、不终止）；§4.7 / §6 / §11 同步；§13 自检 629 项；`PromptChecks` / `LoopChecks` 补对应断言 | fullbench 第三轮复盘：基线 8/12、`falseDone=0`，Numbers 三例仍 `verify failed`（模型在单元格/公式栏交替点击、未切终端导出），`authors-table` 的 `setup` 因 `osascript quit saving no` 在有未保存文档时挂起 15 s 超时；修复为 `pkill -9` 清理后回测 8/12、`falseDone=0`、无回归，`textedit-replace-text` 一度因模型把 `text` 写入「替换为」框并叠加成 `testtest` 回归，补 TextEdit 查找栏字段顺序提示后恢复通过 |
+| 2026-12-21 | §7.1 / §8.4 补充 `open` 的激活语义：开启激活时打开回调后用 `activate(options: [.activateAllWindows])` 把目标应用拉到前台，并等待目标 PID 成为前台（最多 1.5 s + 200 ms）后才返回；§13 自检保持 629 项 | 第四轮 Numbers/作者表定向优化中，`open "终端"` 返回时下一帧有时仍显示 Numbers，导致模型继续操作旧窗口；该激活等待保留，其余未带来通过率提升的 Prompt / Loop / manifest 改动已回退 |
+| 2026-12-22 | §4.2 新增终端前台窗口 `textarea` 特例：frame 先裁剪到 `frame.mapping.display` 可见范围再换算截图坐标，`value` 保留末尾最多 4000 字符（不再按 60 字符截断）；§7.4 同步；§4.3 system 规则把 PDF 读取改为终端一条 `for` 命令一次读取目录内全部 PDF（`ObjC.import("PDFKit")`、前 13 行与邮箱行 `awk` 过滤、`$f` 放单引号外、第一作者取作者行最左姓名、邮箱按拼音对应、textarea 约 4000 字符不滚动终端）；Numbers 新建/修改 `.xlsx` 改为直接在终端 `osascript` 一步建表（`make new document`、`set value of cell "A1"/"B1"/"C1"` 表头、`A2` 起数据、`export d`）并写完整单位、导出无输出即成功直接 `done`；`verifyTemplate` 补「未指定条目数量时以动作记录实际读取并写入/导出的条目数为准，不得脑补」；§13 自检 631 项；`PromptChecks` 同步断言 | fullbench 第七轮 `osw-authors-table` 复盘：Terminal 的 `AXTextArea` frame 顶部越界导致文本区不进元素表、模型只能截图读小字；旧窗口与会话恢复污染终端与 Numbers 状态；JXA 模板缺 `ObjC.import`、第一作者取错、单位简写、Numbers 导出 xlsx 行偏移与 verify 误判导致长期失败；修复后单测 3/3、全量 9/9 通过、`falseDone=0` |
+| 2026-12-22 | §4.2 浏览器元素表过滤改为按窗口过滤（含 `AXWebArea` 的窗口只留网页子树、无网页的原生保存/打印窗口保留全量、有焦点窗口时丢弃后台窗口）；§4.3 补 Chrome 地址栏/密码页/保存 PDF、TextEdit 保存/对齐/字体/导出 PDF、终端安全递归复制与作者表读完立即导出等 system 规则说明；§15 本行 | fullbench 第八轮：Chrome 密码与网页导出 PDF 因原生保存窗口不含 `AXWebArea` 被过滤掉、地址栏不在元素表而失败；TextEdit 保存/对齐/字体/导出 PDF 与终端 `find -exec ... \;` 转义、作者表读完后只 `say` 等提示词缺口导致 8 个用例失败，回测由 11/19 提升到 16/19、`falseDone=0` |

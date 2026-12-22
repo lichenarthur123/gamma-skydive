@@ -248,7 +248,10 @@ func loopChecks() async {
 
     do {
         let h = makeLoop(actionEvents(["click #1", "click #1", "click #1", "click #1", "click #1"]),
-                         elements: [testElement(1)]) { $0.loop.maxSteps = 1 }
+                         elements: [testElement(1)]) {
+            $0.loop.maxSteps = 1
+            $0.loop.maxActionsPerStep = 3
+        }
         _ = await h.loop.run(task: "test", session: h.session)
         check.expectEqual(h.runner.actions.count, 3, "action cap")
         check.expectEqual(h.transport.requests.count, 1, "single stream request per step")
@@ -445,6 +448,16 @@ func loopChecks() async {
     }
 
     do {
+        let h = makeLoop(actionEvents(["click #1", "done \"x\""]), elements: [testElement(1)]) {
+            $0.loop.maxSteps = 1
+        }
+        h.transport.verifyResult = CompletionResult(text: "reject \"not exported\"")
+        _ = await h.loop.run(task: "修改 xlsx 文件", session: h.session)
+        check.expect(h.session.notes.contains("export front document"),
+                     "xlsx rejection hint explains Numbers export")
+    }
+
+    do {
         let h = makeLoop(actionEvents(["click #1"]), elements: [testElement(1)]) {
             $0.loop.maxSteps = 1
         }
@@ -458,6 +471,46 @@ func loopChecks() async {
         let h = makeLoop(actionEvents(["say \"已到登录页\""])) { $0.loop.maxSteps = 1 }
         _ = await h.loop.run(task: "test", session: h.session)
         check.expectEqual(h.session.notes, "已到登录页", "say updates notes")
+    }
+
+    do {
+        let h = makeLoop(actionEvents(["say \"还在想\""])) {
+            $0.loop.noProgressLimit = 3
+            $0.loop.maxSteps = 10
+        }
+        let result = await h.loop.run(task: "test", session: h.session)
+        check.expectEqual(result.outcome, Loop.Outcome.noProgress, "say-only replies stop the loop")
+        check.expectEqual(result.steps, 3, "say-only steps counted as silent")
+    }
+
+    do {
+        let h = makeLoop(actionEvents(["say \"还在想\""])) { $0.loop.maxSteps = 2 }
+        h.transport.scripts = [actionEvents(["say \"还在想\""]), actionEvents(["wait 1"])]
+        let result = await h.loop.run(task: "test", session: h.session)
+        check.expectEqual(result.outcome, Loop.Outcome.exhausted, "say-only hint keeps loop running")
+        check.expect(h.session.notes.contains("下一步必须直接输出一个界面动作"),
+                     "say-only step prepends action-required hint")
+        check.expect(h.session.notes.contains("还在想"), "say-only hint keeps model note")
+    }
+
+    do {
+        let a = Element(n: 1, pid: 1, role: "button", label: "A", value: "", box: [10, 10, 20, 20],
+                        center: [20, 20], enabled: true, secure: false, window: "")
+        let b = Element(n: 2, pid: 1, role: "button", label: "B", value: "", box: [40, 10, 20, 20],
+                        center: [50, 20], enabled: true, secure: false, window: "")
+        let h = makeLoop(actionEvents(["click #1"]), elements: [a, b]) {
+            $0.loop.noProgressLimit = 2
+            $0.loop.maxSteps = 5
+        }
+        h.transport.scripts = [
+            actionEvents(["click #1"]), actionEvents(["click #2"]),
+            actionEvents(["click #1"]), actionEvents(["click #2"]),
+            actionEvents(["click #1"]),
+        ]
+        let result = await h.loop.run(task: "test", session: h.session)
+        check.expectEqual(result.outcome, Loop.Outcome.exhausted, "alternating hint keeps loop running")
+        check.expect(h.session.notes.contains("动作在两个操作之间交替重复"),
+                     "alternating actions prepend cycle hint")
     }
 
     do {

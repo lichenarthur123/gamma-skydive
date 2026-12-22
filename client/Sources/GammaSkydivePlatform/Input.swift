@@ -233,7 +233,7 @@ public final class MacActionRunner: ActionRunner {
             }
             if config.input.axFirst, action.verb == .click, (action.count ?? 1) == 1,
                (action.button ?? .left) == .left, node.isPressable, node.actions.contains(kAXPressAction),
-               !ElementRole.textRoles.contains(ElementRole.normalize(node.role)),
+               !ElementRole.focusRoles.contains(ElementRole.normalize(node.role)),
                node.perform(kAXPressAction)
             {
                 return .ok("ax-press", ms: 0)

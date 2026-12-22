@@ -3,6 +3,7 @@ import Foundation
 /// Accessibility roles, normalized to the vocabulary the model sees.
 public enum ElementRole {
     public static let textRoles: Set<String> = ["textfield", "textarea", "searchfield", "combobox"]
+    public static let focusRoles: Set<String> = textRoles.union(["cell"])
     public static let pressRoles: Set<String> = [
         "button", "checkbox", "radio", "menuitem", "menubutton", "popup", "link",
         "disclosure", "menubaritem", "tab",

@@ -11,18 +11,198 @@
       ],
       "width": 1280,
       "height": 800,
-      "expect": {"verb": "click", "element": 1}
+      "expect": {
+        "verb": "click",
+        "element": 1
+      }
+    },
+    {
+      "name": "click-title",
+      "task": "单击标题输入框",
+      "image": "fixtures/notes-save.jpg",
+      "elements": [
+        "#1 button \"保存\" @820,78",
+        "#2 textfield \"标题\" = \"周报\" @400,120"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 2
+      }
+    },
+    {
+      "name": "type-title",
+      "task": "标题栏已聚焦，把标题改为“月报”",
+      "image": "fixtures/notes-save.jpg",
+      "elements": [
+        "#1 button \"保存\" @820,78",
+        "#2 textfield \"标题\" = \"周报\" @400,120"
+      ],
+      "history": [
+        {
+          "a": "click #2 left 1 [textfield \"标题\" = \"周报\" @400,120]",
+          "r": "ok"
+        }
+      ],
+      "notes": "标题栏已聚焦",
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "type",
+        "textContains": "月报"
+      }
+    },
+    {
+      "name": "move-save",
+      "task": "把鼠标移到保存按钮上，不要点击",
+      "image": "fixtures/notes-save.jpg",
+      "elements": [
+        "#1 button \"保存\" @820,78",
+        "#2 textfield \"标题\" = \"周报\" @400,120"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "move",
+        "element": 1
+      }
+    },
+    {
+      "name": "point-title",
+      "task": "只标记标题输入框的位置，不要点击",
+      "image": "fixtures/notes-save.jpg",
+      "elements": [
+        "#1 button \"保存\" @820,78",
+        "#2 textfield \"标题\" = \"周报\" @400,120"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "point",
+        "element": 2
+      }
+    },
+    {
+      "name": "done-saved",
+      "task": "任务已完成，输出 done 并总结“周报已保存”",
+      "image": "fixtures/notes-save.jpg",
+      "elements": [
+        "#1 button \"保存\" @820,78",
+        "#2 textfield \"标题\" = \"周报\" @400,120"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "done",
+        "textContains": "周报已保存"
+      }
     },
     {
       "name": "type-amount",
       "task": "在金额栏输入 42",
       "image": "fixtures/notes-amount.jpg",
-      "elements": ["#1 textfield \"金额\" @300,200"],
-      "history": [{"a": "click #1 left 1 [textfield \"金额\" @300,200]", "r": "ok"}],
+      "elements": [
+        "#1 textfield \"金额\" (focused) @300,200",
+        "#2 textfield \"类别\" = \"餐饮\" @350,260",
+        "#3 textfield \"备注\" @480,320",
+        "#4 button \"保存\" @270,397"
+      ],
+      "history": [
+        {
+          "a": "click #1 left 1 [textfield \"金额\" @300,200]",
+          "r": "ok"
+        }
+      ],
       "notes": "已聚焦金额栏",
       "width": 1280,
       "height": 800,
-      "expect": {"verb": "type", "textContains": "42"}
+      "expect": {
+        "verb": "type",
+        "textContains": "42"
+      }
+    },
+    {
+      "name": "click-category",
+      "task": "点击类别输入框",
+      "image": "fixtures/notes-amount.jpg",
+      "elements": [
+        "#1 textfield \"金额\" (focused) @300,200",
+        "#2 textfield \"类别\" = \"餐饮\" @350,260",
+        "#3 textfield \"备注\" @480,320",
+        "#4 button \"保存\" @270,397"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 2
+      }
+    },
+    {
+      "name": "type-remark",
+      "task": "在备注栏输入“报销凭证”",
+      "image": "fixtures/notes-amount.jpg",
+      "elements": [
+        "#1 textfield \"金额\" (focused) @300,200",
+        "#2 textfield \"类别\" = \"餐饮\" @350,260",
+        "#3 textfield \"备注\" @480,320",
+        "#4 button \"保存\" @270,397"
+      ],
+      "history": [
+        {
+          "a": "click #3 left 1 [textfield \"备注\" @480,320]",
+          "r": "ok"
+        }
+      ],
+      "notes": "备注栏已聚焦",
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "type",
+        "textContains": "报销凭证"
+      }
+    },
+    {
+      "name": "append-remark",
+      "task": "在备注栏已有内容末尾追加“（已核对）”",
+      "image": "fixtures/notes-amount.jpg",
+      "elements": [
+        "#1 textfield \"金额\" (focused) @300,200",
+        "#2 textfield \"类别\" = \"餐饮\" @350,260",
+        "#3 textfield \"备注\" @480,320",
+        "#4 button \"保存\" @270,397"
+      ],
+      "history": [
+        {
+          "a": "click #3 left 1 [textfield \"备注\" @480,320]",
+          "r": "ok"
+        }
+      ],
+      "notes": "备注栏已聚焦，当前内容：差旅",
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "append",
+        "textContains": "已核对"
+      }
+    },
+    {
+      "name": "click-save-amount",
+      "task": "点击保存按钮",
+      "image": "fixtures/notes-amount.jpg",
+      "elements": [
+        "#1 textfield \"金额\" (focused) @300,200",
+        "#2 textfield \"类别\" = \"餐饮\" @350,260",
+        "#3 textfield \"备注\" @480,320",
+        "#4 button \"保存\" @270,397"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 4
+      }
     },
     {
       "name": "select-week",
@@ -36,7 +216,93 @@
       ],
       "width": 1280,
       "height": 800,
-      "expect": {"verb": "select", "element": 4, "textContains": "每周"}
+      "expect": {
+        "verb": "select",
+        "element": 4,
+        "textContains": "每周"
+      }
+    },
+    {
+      "name": "click-period",
+      "task": "点开“周期”下拉框查看可选值，先不要选择",
+      "image": "fixtures/notes-weekly.jpg",
+      "elements": [
+        "#1 textfield \"名称\" = \"周报提醒\" @640,220",
+        "#2 textfield \"金额\" = \"0\" @640,260",
+        "#3 text \"周期\" @420,300",
+        "#4 popup \"周期\" = \"每天\" @640,300"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 4
+      }
+    },
+    {
+      "name": "click-name",
+      "task": "单击名称输入框",
+      "image": "fixtures/notes-weekly.jpg",
+      "elements": [
+        "#1 textfield \"名称\" = \"周报提醒\" @640,220",
+        "#2 textfield \"金额\" = \"0\" @640,260",
+        "#3 text \"周期\" @420,300",
+        "#4 popup \"周期\" = \"每天\" @640,300"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 1
+      }
+    },
+    {
+      "name": "type-amount-weekly",
+      "task": "在金额栏输入 99",
+      "image": "fixtures/notes-weekly.jpg",
+      "elements": [
+        "#1 textfield \"名称\" = \"周报提醒\" @640,220",
+        "#2 textfield \"金额\" = \"0\" @640,260",
+        "#3 text \"周期\" @420,300",
+        "#4 popup \"周期\" = \"每天\" @640,300"
+      ],
+      "history": [
+        {
+          "a": "click #2 left 1 [textfield \"金额\" = \"0\" @640,260]",
+          "r": "ok"
+        }
+      ],
+      "notes": "金额栏已聚焦",
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "type",
+        "textContains": "99"
+      }
+    },
+    {
+      "name": "append-name",
+      "task": "在名称已有内容末尾追加“（自动）”",
+      "image": "fixtures/notes-weekly.jpg",
+      "elements": [
+        "#1 textfield \"名称\" = \"周报提醒\" @640,220",
+        "#2 textfield \"金额\" = \"0\" @640,260",
+        "#3 text \"周期\" @420,300",
+        "#4 popup \"周期\" = \"每天\" @640,300"
+      ],
+      "history": [
+        {
+          "a": "click #1 left 1 [textfield \"名称\" = \"周报提醒\" @640,220]",
+          "r": "ok"
+        }
+      ],
+      "notes": "名称栏已聚焦，当前内容：周报提醒",
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "append",
+        "textContains": "自动"
+      }
     },
     {
       "name": "click-by-point",
@@ -45,7 +311,2581 @@
       "elements": [],
       "width": 1280,
       "height": 800,
-      "expect": {"verb": "click", "point": [1200, 40], "radius": 32}
+      "expect": {
+        "verb": "click",
+        "point": [
+          1200,
+          60
+        ],
+        "radius": 32
+      }
+    },
+    {
+      "name": "move-close-point",
+      "task": "把鼠标移到画布右上角 (1200,60) 的关闭按钮上，不要点击",
+      "image": "fixtures/canvas-close.jpg",
+      "elements": [],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "move",
+        "point": [
+          1200,
+          60
+        ],
+        "radius": 32
+      }
+    },
+    {
+      "name": "point-close",
+      "task": "只标记画布右上角关闭按钮的位置",
+      "image": "fixtures/canvas-close.jpg",
+      "elements": [],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "point",
+        "point": [
+          1200,
+          60
+        ],
+        "radius": 32
+      }
+    },
+    {
+      "name": "drag-canvas",
+      "task": "把画布中央的蓝色方块从 (590,390) 拖到 (900,620)",
+      "image": "fixtures/canvas-close.jpg",
+      "elements": [],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "drag",
+        "point": [
+          590,
+          390
+        ],
+        "radius": 48
+      }
+    },
+    {
+      "name": "scroll-canvas",
+      "task": "在画布中心 (640,400) 向下滚动 600 像素",
+      "image": "fixtures/canvas-close.jpg",
+      "elements": [],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "scroll",
+        "point": [
+          640,
+          400
+        ],
+        "radius": 48
+      }
+    },
+    {
+      "name": "mail-click-row",
+      "task": "点击来自王敏的邮件（周会纪要）",
+      "image": "fixtures/mail-inbox.jpg",
+      "elements": [
+        "#1 button \"撰写\" @145,112",
+        "#2 searchfield \"搜索邮件\" @660,112",
+        "#3 button \"刷新\" @1120,112",
+        "#4 row \"收件箱\" @175,175",
+        "#5 row \"已发送\" @175,223",
+        "#6 row \"草稿\" @175,271",
+        "#7 row \"垃圾邮件\" @175,319",
+        "#8 row \"财务部：11月发票\" @556,184",
+        "#9 row \"王敏：周会纪要\" @556,256",
+        "#10 row \"系统通知：登录提醒\" @556,328",
+        "#11 row \"采购：报价确认\" @556,400",
+        "#12 text \"11月发票\" @900,190",
+        "#13 text \"请确认本周报价\" @905,260",
+        "#14 button \"回复\" @905,677",
+        "#15 button \"转发\" @1010,677",
+        "#16 button \"删除\" @1115,677"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 9
+      }
+    },
+    {
+      "name": "mail-click-search",
+      "task": "点击搜索框，准备搜索邮件",
+      "image": "fixtures/mail-inbox.jpg",
+      "elements": [
+        "#1 button \"撰写\" @145,112",
+        "#2 searchfield \"搜索邮件\" @660,112",
+        "#3 button \"刷新\" @1120,112",
+        "#4 row \"收件箱\" @175,175",
+        "#5 row \"已发送\" @175,223",
+        "#6 row \"草稿\" @175,271",
+        "#7 row \"垃圾邮件\" @175,319",
+        "#8 row \"财务部：11月发票\" @556,184",
+        "#9 row \"王敏：周会纪要\" @556,256",
+        "#10 row \"系统通知：登录提醒\" @556,328",
+        "#11 row \"采购：报价确认\" @556,400",
+        "#12 text \"11月发票\" @900,190",
+        "#13 text \"请确认本周报价\" @905,260",
+        "#14 button \"回复\" @905,677",
+        "#15 button \"转发\" @1010,677",
+        "#16 button \"删除\" @1115,677"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 2
+      }
+    },
+    {
+      "name": "mail-type-search",
+      "task": "在搜索框输入“发票”",
+      "image": "fixtures/mail-inbox.jpg",
+      "elements": [
+        "#1 button \"撰写\" @145,112",
+        "#2 searchfield \"搜索邮件\" @660,112",
+        "#3 button \"刷新\" @1120,112",
+        "#4 row \"收件箱\" @175,175",
+        "#5 row \"已发送\" @175,223",
+        "#6 row \"草稿\" @175,271",
+        "#7 row \"垃圾邮件\" @175,319",
+        "#8 row \"财务部：11月发票\" @556,184",
+        "#9 row \"王敏：周会纪要\" @556,256",
+        "#10 row \"系统通知：登录提醒\" @556,328",
+        "#11 row \"采购：报价确认\" @556,400",
+        "#12 text \"11月发票\" @900,190",
+        "#13 text \"请确认本周报价\" @905,260",
+        "#14 button \"回复\" @905,677",
+        "#15 button \"转发\" @1010,677",
+        "#16 button \"删除\" @1115,677"
+      ],
+      "history": [
+        {
+          "a": "click #2 left 1 [searchfield \"搜索邮件\" @660,112]",
+          "r": "ok"
+        }
+      ],
+      "notes": "搜索框已聚焦",
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "type",
+        "textContains": "发票"
+      }
+    },
+    {
+      "name": "mail-click-sent",
+      "task": "点击侧栏的“已发送”",
+      "image": "fixtures/mail-inbox.jpg",
+      "elements": [
+        "#1 button \"撰写\" @145,112",
+        "#2 searchfield \"搜索邮件\" @660,112",
+        "#3 button \"刷新\" @1120,112",
+        "#4 row \"收件箱\" @175,175",
+        "#5 row \"已发送\" @175,223",
+        "#6 row \"草稿\" @175,271",
+        "#7 row \"垃圾邮件\" @175,319",
+        "#8 row \"财务部：11月发票\" @556,184",
+        "#9 row \"王敏：周会纪要\" @556,256",
+        "#10 row \"系统通知：登录提醒\" @556,328",
+        "#11 row \"采购：报价确认\" @556,400",
+        "#12 text \"11月发票\" @900,190",
+        "#13 text \"请确认本周报价\" @905,260",
+        "#14 button \"回复\" @905,677",
+        "#15 button \"转发\" @1010,677",
+        "#16 button \"删除\" @1115,677"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 5
+      }
+    },
+    {
+      "name": "mail-click-reply",
+      "task": "回复当前打开的邮件",
+      "image": "fixtures/mail-inbox.jpg",
+      "elements": [
+        "#1 button \"撰写\" @145,112",
+        "#2 searchfield \"搜索邮件\" @660,112",
+        "#3 button \"刷新\" @1120,112",
+        "#4 row \"收件箱\" @175,175",
+        "#5 row \"已发送\" @175,223",
+        "#6 row \"草稿\" @175,271",
+        "#7 row \"垃圾邮件\" @175,319",
+        "#8 row \"财务部：11月发票\" @556,184",
+        "#9 row \"王敏：周会纪要\" @556,256",
+        "#10 row \"系统通知：登录提醒\" @556,328",
+        "#11 row \"采购：报价确认\" @556,400",
+        "#12 text \"11月发票\" @900,190",
+        "#13 text \"请确认本周报价\" @905,260",
+        "#14 button \"回复\" @905,677",
+        "#15 button \"转发\" @1010,677",
+        "#16 button \"删除\" @1115,677"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 14
+      }
+    },
+    {
+      "name": "mail-scroll-list",
+      "task": "在“财务部：11月发票”这一行上向下滚动 600 像素",
+      "image": "fixtures/mail-inbox.jpg",
+      "elements": [
+        "#1 button \"撰写\" @145,112",
+        "#2 searchfield \"搜索邮件\" @660,112",
+        "#3 button \"刷新\" @1120,112",
+        "#4 row \"收件箱\" @175,175",
+        "#5 row \"已发送\" @175,223",
+        "#6 row \"草稿\" @175,271",
+        "#7 row \"垃圾邮件\" @175,319",
+        "#8 row \"财务部：11月发票\" @556,184",
+        "#9 row \"王敏：周会纪要\" @556,256",
+        "#10 row \"系统通知：登录提醒\" @556,328",
+        "#11 row \"采购：报价确认\" @556,400",
+        "#12 text \"11月发票\" @900,190",
+        "#13 text \"请确认本周报价\" @905,260",
+        "#14 button \"回复\" @905,677",
+        "#15 button \"转发\" @1010,677",
+        "#16 button \"删除\" @1115,677"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "scroll",
+        "element": 8
+      }
+    },
+    {
+      "name": "mail-rightclick-system",
+      "task": "右键点击来自系统通知的邮件",
+      "image": "fixtures/mail-inbox.jpg",
+      "elements": [
+        "#1 button \"撰写\" @145,112",
+        "#2 searchfield \"搜索邮件\" @660,112",
+        "#3 button \"刷新\" @1120,112",
+        "#4 row \"收件箱\" @175,175",
+        "#5 row \"已发送\" @175,223",
+        "#6 row \"草稿\" @175,271",
+        "#7 row \"垃圾邮件\" @175,319",
+        "#8 row \"财务部：11月发票\" @556,184",
+        "#9 row \"王敏：周会纪要\" @556,256",
+        "#10 row \"系统通知：登录提醒\" @556,328",
+        "#11 row \"采购：报价确认\" @556,400",
+        "#12 text \"11月发票\" @900,190",
+        "#13 text \"请确认本周报价\" @905,260",
+        "#14 button \"回复\" @905,677",
+        "#15 button \"转发\" @1010,677",
+        "#16 button \"删除\" @1115,677"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "right",
+        "element": 10
+      }
+    },
+    {
+      "name": "mail-say",
+      "task": "用 say 记下当前打开的邮件主题“11月发票”",
+      "image": "fixtures/mail-inbox.jpg",
+      "elements": [
+        "#1 button \"撰写\" @145,112",
+        "#2 searchfield \"搜索邮件\" @660,112",
+        "#3 button \"刷新\" @1120,112",
+        "#4 row \"收件箱\" @175,175",
+        "#5 row \"已发送\" @175,223",
+        "#6 row \"草稿\" @175,271",
+        "#7 row \"垃圾邮件\" @175,319",
+        "#8 row \"财务部：11月发票\" @556,184",
+        "#9 row \"王敏：周会纪要\" @556,256",
+        "#10 row \"系统通知：登录提醒\" @556,328",
+        "#11 row \"采购：报价确认\" @556,400",
+        "#12 text \"11月发票\" @900,190",
+        "#13 text \"请确认本周报价\" @905,260",
+        "#14 button \"回复\" @905,677",
+        "#15 button \"转发\" @1010,677",
+        "#16 button \"删除\" @1115,677"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "say",
+        "textContains": "11月发票"
+      }
+    },
+    {
+      "name": "mail-done",
+      "task": "已回复采购邮件，输出 done 并总结“已回复采购”",
+      "image": "fixtures/mail-inbox.jpg",
+      "elements": [
+        "#1 button \"撰写\" @145,112",
+        "#2 searchfield \"搜索邮件\" @660,112",
+        "#3 button \"刷新\" @1120,112",
+        "#4 row \"收件箱\" @175,175",
+        "#5 row \"已发送\" @175,223",
+        "#6 row \"草稿\" @175,271",
+        "#7 row \"垃圾邮件\" @175,319",
+        "#8 row \"财务部：11月发票\" @556,184",
+        "#9 row \"王敏：周会纪要\" @556,256",
+        "#10 row \"系统通知：登录提醒\" @556,328",
+        "#11 row \"采购：报价确认\" @556,400",
+        "#12 text \"11月发票\" @900,190",
+        "#13 text \"请确认本周报价\" @905,260",
+        "#14 button \"回复\" @905,677",
+        "#15 button \"转发\" @1010,677",
+        "#16 button \"删除\" @1115,677"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "done",
+        "textContains": "已回复采购"
+      }
+    },
+    {
+      "name": "mail-double-procurement",
+      "task": "双击打开来自采购的邮件（报价确认）",
+      "image": "fixtures/mail-inbox.jpg",
+      "elements": [
+        "#1 button \"撰写\" @145,112",
+        "#2 searchfield \"搜索邮件\" @660,112",
+        "#3 button \"刷新\" @1120,112",
+        "#4 row \"收件箱\" @175,175",
+        "#5 row \"已发送\" @175,223",
+        "#6 row \"草稿\" @175,271",
+        "#7 row \"垃圾邮件\" @175,319",
+        "#8 row \"财务部：11月发票\" @556,184",
+        "#9 row \"王敏：周会纪要\" @556,256",
+        "#10 row \"系统通知：登录提醒\" @556,328",
+        "#11 row \"采购：报价确认\" @556,400",
+        "#12 text \"11月发票\" @900,190",
+        "#13 text \"请确认本周报价\" @905,260",
+        "#14 button \"回复\" @905,677",
+        "#15 button \"转发\" @1010,677",
+        "#16 button \"删除\" @1115,677"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "double",
+        "element": 11
+      }
+    },
+    {
+      "name": "finder-double-draft",
+      "task": "双击打开 draft.txt",
+      "image": "fixtures/files-finder.jpg",
+      "elements": [
+        "#1 row \"桌面\" @163,160",
+        "#2 row \"文稿\" @163,204",
+        "#3 row \"下载\" @163,248",
+        "#4 row \"应用程序\" @163,292",
+        "#5 button \"返回\" @110,112",
+        "#6 button \"新建文件夹\" @945,112",
+        "#7 popup \"排序方式\" = \"名称\" @1099,112",
+        "#8 row \"draft.txt\" @730,198",
+        "#9 row \"q4-report.txt\" @730,250",
+        "#10 row \"budget.xlsx\" @730,302",
+        "#11 row \"logo.png\" @730,354",
+        "#12 row \"notes.md\" @730,406",
+        "#13 row \"archive.zip\" @730,458",
+        "#14 row \"summary.pdf\" @730,510",
+        "#15 row \"contacts.csv\" @730,562"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "double",
+        "element": 8
+      }
+    },
+    {
+      "name": "finder-click-q4",
+      "task": "单击选中 q4-report.txt",
+      "image": "fixtures/files-finder.jpg",
+      "elements": [
+        "#1 row \"桌面\" @163,160",
+        "#2 row \"文稿\" @163,204",
+        "#3 row \"下载\" @163,248",
+        "#4 row \"应用程序\" @163,292",
+        "#5 button \"返回\" @110,112",
+        "#6 button \"新建文件夹\" @945,112",
+        "#7 popup \"排序方式\" = \"名称\" @1099,112",
+        "#8 row \"draft.txt\" @730,198",
+        "#9 row \"q4-report.txt\" @730,250",
+        "#10 row \"budget.xlsx\" @730,302",
+        "#11 row \"logo.png\" @730,354",
+        "#12 row \"notes.md\" @730,406",
+        "#13 row \"archive.zip\" @730,458",
+        "#14 row \"summary.pdf\" @730,510",
+        "#15 row \"contacts.csv\" @730,562"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 9
+      }
+    },
+    {
+      "name": "finder-click-docs",
+      "task": "点击侧栏的“文稿”",
+      "image": "fixtures/files-finder.jpg",
+      "elements": [
+        "#1 row \"桌面\" @163,160",
+        "#2 row \"文稿\" @163,204",
+        "#3 row \"下载\" @163,248",
+        "#4 row \"应用程序\" @163,292",
+        "#5 button \"返回\" @110,112",
+        "#6 button \"新建文件夹\" @945,112",
+        "#7 popup \"排序方式\" = \"名称\" @1099,112",
+        "#8 row \"draft.txt\" @730,198",
+        "#9 row \"q4-report.txt\" @730,250",
+        "#10 row \"budget.xlsx\" @730,302",
+        "#11 row \"logo.png\" @730,354",
+        "#12 row \"notes.md\" @730,406",
+        "#13 row \"archive.zip\" @730,458",
+        "#14 row \"summary.pdf\" @730,510",
+        "#15 row \"contacts.csv\" @730,562"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 2
+      }
+    },
+    {
+      "name": "finder-new-folder",
+      "task": "点击“新建文件夹”按钮",
+      "image": "fixtures/files-finder.jpg",
+      "elements": [
+        "#1 row \"桌面\" @163,160",
+        "#2 row \"文稿\" @163,204",
+        "#3 row \"下载\" @163,248",
+        "#4 row \"应用程序\" @163,292",
+        "#5 button \"返回\" @110,112",
+        "#6 button \"新建文件夹\" @945,112",
+        "#7 popup \"排序方式\" = \"名称\" @1099,112",
+        "#8 row \"draft.txt\" @730,198",
+        "#9 row \"q4-report.txt\" @730,250",
+        "#10 row \"budget.xlsx\" @730,302",
+        "#11 row \"logo.png\" @730,354",
+        "#12 row \"notes.md\" @730,406",
+        "#13 row \"archive.zip\" @730,458",
+        "#14 row \"summary.pdf\" @730,510",
+        "#15 row \"contacts.csv\" @730,562"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 6
+      }
+    },
+    {
+      "name": "finder-select-sort",
+      "task": "把排序方式改为“修改日期”",
+      "image": "fixtures/files-finder.jpg",
+      "elements": [
+        "#1 row \"桌面\" @163,160",
+        "#2 row \"文稿\" @163,204",
+        "#3 row \"下载\" @163,248",
+        "#4 row \"应用程序\" @163,292",
+        "#5 button \"返回\" @110,112",
+        "#6 button \"新建文件夹\" @945,112",
+        "#7 popup \"排序方式\" = \"名称\" @1099,112",
+        "#8 row \"draft.txt\" @730,198",
+        "#9 row \"q4-report.txt\" @730,250",
+        "#10 row \"budget.xlsx\" @730,302",
+        "#11 row \"logo.png\" @730,354",
+        "#12 row \"notes.md\" @730,406",
+        "#13 row \"archive.zip\" @730,458",
+        "#14 row \"summary.pdf\" @730,510",
+        "#15 row \"contacts.csv\" @730,562"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "select",
+        "element": 7,
+        "textContains": "修改日期"
+      }
+    },
+    {
+      "name": "finder-scroll-notes",
+      "task": "在“notes.md”这一行上向下滚动 600 像素",
+      "image": "fixtures/files-finder.jpg",
+      "elements": [
+        "#1 row \"桌面\" @163,160",
+        "#2 row \"文稿\" @163,204",
+        "#3 row \"下载\" @163,248",
+        "#4 row \"应用程序\" @163,292",
+        "#5 button \"返回\" @110,112",
+        "#6 button \"新建文件夹\" @945,112",
+        "#7 popup \"排序方式\" = \"名称\" @1099,112",
+        "#8 row \"draft.txt\" @730,198",
+        "#9 row \"q4-report.txt\" @730,250",
+        "#10 row \"budget.xlsx\" @730,302",
+        "#11 row \"logo.png\" @730,354",
+        "#12 row \"notes.md\" @730,406",
+        "#13 row \"archive.zip\" @730,458",
+        "#14 row \"summary.pdf\" @730,510",
+        "#15 row \"contacts.csv\" @730,562"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "scroll",
+        "element": 12
+      }
+    },
+    {
+      "name": "finder-rightclick-budget",
+      "task": "右键点击 budget.xlsx 查看菜单",
+      "image": "fixtures/files-finder.jpg",
+      "elements": [
+        "#1 row \"桌面\" @163,160",
+        "#2 row \"文稿\" @163,204",
+        "#3 row \"下载\" @163,248",
+        "#4 row \"应用程序\" @163,292",
+        "#5 button \"返回\" @110,112",
+        "#6 button \"新建文件夹\" @945,112",
+        "#7 popup \"排序方式\" = \"名称\" @1099,112",
+        "#8 row \"draft.txt\" @730,198",
+        "#9 row \"q4-report.txt\" @730,250",
+        "#10 row \"budget.xlsx\" @730,302",
+        "#11 row \"logo.png\" @730,354",
+        "#12 row \"notes.md\" @730,406",
+        "#13 row \"archive.zip\" @730,458",
+        "#14 row \"summary.pdf\" @730,510",
+        "#15 row \"contacts.csv\" @730,562"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "right",
+        "element": 10
+      }
+    },
+    {
+      "name": "finder-double-apps",
+      "task": "双击侧栏的“应用程序”打开文件夹",
+      "image": "fixtures/files-finder.jpg",
+      "elements": [
+        "#1 row \"桌面\" @163,160",
+        "#2 row \"文稿\" @163,204",
+        "#3 row \"下载\" @163,248",
+        "#4 row \"应用程序\" @163,292",
+        "#5 button \"返回\" @110,112",
+        "#6 button \"新建文件夹\" @945,112",
+        "#7 popup \"排序方式\" = \"名称\" @1099,112",
+        "#8 row \"draft.txt\" @730,198",
+        "#9 row \"q4-report.txt\" @730,250",
+        "#10 row \"budget.xlsx\" @730,302",
+        "#11 row \"logo.png\" @730,354",
+        "#12 row \"notes.md\" @730,406",
+        "#13 row \"archive.zip\" @730,458",
+        "#14 row \"summary.pdf\" @730,510",
+        "#15 row \"contacts.csv\" @730,562"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "double",
+        "element": 4
+      }
+    },
+    {
+      "name": "finder-drag-logo",
+      "task": "把 logo.png 拖到侧栏的“文稿”上",
+      "image": "fixtures/files-finder.jpg",
+      "elements": [
+        "#1 row \"桌面\" @163,160",
+        "#2 row \"文稿\" @163,204",
+        "#3 row \"下载\" @163,248",
+        "#4 row \"应用程序\" @163,292",
+        "#5 button \"返回\" @110,112",
+        "#6 button \"新建文件夹\" @945,112",
+        "#7 popup \"排序方式\" = \"名称\" @1099,112",
+        "#8 row \"draft.txt\" @730,198",
+        "#9 row \"q4-report.txt\" @730,250",
+        "#10 row \"budget.xlsx\" @730,302",
+        "#11 row \"logo.png\" @730,354",
+        "#12 row \"notes.md\" @730,406",
+        "#13 row \"archive.zip\" @730,458",
+        "#14 row \"summary.pdf\" @730,510",
+        "#15 row \"contacts.csv\" @730,562"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "drag",
+        "point": [
+          730,
+          354
+        ],
+        "radius": 48
+      }
+    },
+    {
+      "name": "finder-move-newfolder",
+      "task": "把鼠标移到“新建文件夹”按钮上，不要点击",
+      "image": "fixtures/files-finder.jpg",
+      "elements": [
+        "#1 row \"桌面\" @163,160",
+        "#2 row \"文稿\" @163,204",
+        "#3 row \"下载\" @163,248",
+        "#4 row \"应用程序\" @163,292",
+        "#5 button \"返回\" @110,112",
+        "#6 button \"新建文件夹\" @945,112",
+        "#7 popup \"排序方式\" = \"名称\" @1099,112",
+        "#8 row \"draft.txt\" @730,198",
+        "#9 row \"q4-report.txt\" @730,250",
+        "#10 row \"budget.xlsx\" @730,302",
+        "#11 row \"logo.png\" @730,354",
+        "#12 row \"notes.md\" @730,406",
+        "#13 row \"archive.zip\" @730,458",
+        "#14 row \"summary.pdf\" @730,510",
+        "#15 row \"contacts.csv\" @730,562"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "move",
+        "element": 6
+      }
+    },
+    {
+      "name": "textedit-select-size",
+      "task": "把字号从 12 改为 18",
+      "image": "fixtures/textedit-toolbar.jpg",
+      "elements": [
+        "#1 popup \"字体\" = \"Helvetica\" @162,112",
+        "#2 popup \"字号\" = \"12\" @302,112",
+        "#3 button \"B\" @370,112",
+        "#4 button \"I\" @414,112",
+        "#5 button \"U\" @458,112",
+        "#6 button \"颜色\" @532,112",
+        "#7 button \"保存\" @1138,112",
+        "#8 textarea \"正文\" = \"Quarterly heading Body paragraph stays normal.\" @640,440",
+        "#9 text \"Quarterly heading\" @290,214",
+        "#10 text \"Body paragraph stays normal.\" @350,266"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "select",
+        "element": 2,
+        "textContains": "18"
+      }
+    },
+    {
+      "name": "textedit-select-font",
+      "task": "把字体改为“Songti SC”",
+      "image": "fixtures/textedit-toolbar.jpg",
+      "elements": [
+        "#1 popup \"字体\" = \"Helvetica\" @162,112",
+        "#2 popup \"字号\" = \"12\" @302,112",
+        "#3 button \"B\" @370,112",
+        "#4 button \"I\" @414,112",
+        "#5 button \"U\" @458,112",
+        "#6 button \"颜色\" @532,112",
+        "#7 button \"保存\" @1138,112",
+        "#8 textarea \"正文\" = \"Quarterly heading Body paragraph stays normal.\" @640,440",
+        "#9 text \"Quarterly heading\" @290,214",
+        "#10 text \"Body paragraph stays normal.\" @350,266"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "select",
+        "element": 1,
+        "textContains": "Songti SC"
+      }
+    },
+    {
+      "name": "textedit-click-bold",
+      "task": "点击加粗按钮（B）",
+      "image": "fixtures/textedit-toolbar.jpg",
+      "elements": [
+        "#1 popup \"字体\" = \"Helvetica\" @162,112",
+        "#2 popup \"字号\" = \"12\" @302,112",
+        "#3 button \"B\" @370,112",
+        "#4 button \"I\" @414,112",
+        "#5 button \"U\" @458,112",
+        "#6 button \"颜色\" @532,112",
+        "#7 button \"保存\" @1138,112",
+        "#8 textarea \"正文\" = \"Quarterly heading Body paragraph stays normal.\" @640,440",
+        "#9 text \"Quarterly heading\" @290,214",
+        "#10 text \"Body paragraph stays normal.\" @350,266"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 3
+      }
+    },
+    {
+      "name": "textedit-click-body",
+      "task": "点击正文区域以聚焦文档",
+      "image": "fixtures/textedit-toolbar.jpg",
+      "elements": [
+        "#1 popup \"字体\" = \"Helvetica\" @162,112",
+        "#2 popup \"字号\" = \"12\" @302,112",
+        "#3 button \"B\" @370,112",
+        "#4 button \"I\" @414,112",
+        "#5 button \"U\" @458,112",
+        "#6 button \"颜色\" @532,112",
+        "#7 button \"保存\" @1138,112",
+        "#8 textarea \"正文\" = \"Quarterly heading Body paragraph stays normal.\" @640,440",
+        "#9 text \"Quarterly heading\" @290,214",
+        "#10 text \"Body paragraph stays normal.\" @350,266"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 8
+      }
+    },
+    {
+      "name": "textedit-type-body",
+      "task": "在正文中输入“Hello”",
+      "image": "fixtures/textedit-toolbar.jpg",
+      "elements": [
+        "#1 popup \"字体\" = \"Helvetica\" @162,112",
+        "#2 popup \"字号\" = \"12\" @302,112",
+        "#3 button \"B\" @370,112",
+        "#4 button \"I\" @414,112",
+        "#5 button \"U\" @458,112",
+        "#6 button \"颜色\" @532,112",
+        "#7 button \"保存\" @1138,112",
+        "#8 textarea \"正文\" = \"Quarterly heading Body paragraph stays normal.\" @640,440",
+        "#9 text \"Quarterly heading\" @290,214",
+        "#10 text \"Body paragraph stays normal.\" @350,266"
+      ],
+      "history": [
+        {
+          "a": "click #8 left 1 [textarea \"正文\" @640,440]",
+          "r": "ok"
+        }
+      ],
+      "notes": "正文已聚焦",
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "type",
+        "textContains": "Hello"
+      }
+    },
+    {
+      "name": "textedit-append-body",
+      "task": "在正文末尾追加“再见”",
+      "image": "fixtures/textedit-toolbar.jpg",
+      "elements": [
+        "#1 popup \"字体\" = \"Helvetica\" @162,112",
+        "#2 popup \"字号\" = \"12\" @302,112",
+        "#3 button \"B\" @370,112",
+        "#4 button \"I\" @414,112",
+        "#5 button \"U\" @458,112",
+        "#6 button \"颜色\" @532,112",
+        "#7 button \"保存\" @1138,112",
+        "#8 textarea \"正文\" = \"Quarterly heading Body paragraph stays normal.\" @640,440",
+        "#9 text \"Quarterly heading\" @290,214",
+        "#10 text \"Body paragraph stays normal.\" @350,266"
+      ],
+      "history": [
+        {
+          "a": "click #8 left 1 [textarea \"正文\" @640,440]",
+          "r": "ok"
+        }
+      ],
+      "notes": "正文已聚焦，末尾光标",
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "append",
+        "textContains": "再见"
+      }
+    },
+    {
+      "name": "textedit-click-save",
+      "task": "点击保存按钮保存文档",
+      "image": "fixtures/textedit-toolbar.jpg",
+      "elements": [
+        "#1 popup \"字体\" = \"Helvetica\" @162,112",
+        "#2 popup \"字号\" = \"12\" @302,112",
+        "#3 button \"B\" @370,112",
+        "#4 button \"I\" @414,112",
+        "#5 button \"U\" @458,112",
+        "#6 button \"颜色\" @532,112",
+        "#7 button \"保存\" @1138,112",
+        "#8 textarea \"正文\" = \"Quarterly heading Body paragraph stays normal.\" @640,440",
+        "#9 text \"Quarterly heading\" @290,214",
+        "#10 text \"Body paragraph stays normal.\" @350,266"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 7
+      }
+    },
+    {
+      "name": "textedit-press-save",
+      "task": "按下快捷键 Cmd+S 保存文档",
+      "image": "fixtures/textedit-toolbar.jpg",
+      "elements": [
+        "#1 popup \"字体\" = \"Helvetica\" @162,112",
+        "#2 popup \"字号\" = \"12\" @302,112",
+        "#3 button \"B\" @370,112",
+        "#4 button \"I\" @414,112",
+        "#5 button \"U\" @458,112",
+        "#6 button \"颜色\" @532,112",
+        "#7 button \"保存\" @1138,112",
+        "#8 textarea \"正文\" = \"Quarterly heading Body paragraph stays normal.\" @640,440",
+        "#9 text \"Quarterly heading\" @290,214",
+        "#10 text \"Body paragraph stays normal.\" @350,266"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "press"
+      }
+    },
+    {
+      "name": "textedit-done",
+      "task": "文档已经保存，不要再点击保存按钮，直接输出 done 并总结“format.rtf 已保存”",
+      "image": "fixtures/textedit-toolbar.jpg",
+      "elements": [
+        "#1 popup \"字体\" = \"Helvetica\" @162,112",
+        "#2 popup \"字号\" = \"12\" @302,112",
+        "#3 button \"B\" @370,112",
+        "#4 button \"I\" @414,112",
+        "#5 button \"U\" @458,112",
+        "#6 button \"颜色\" @532,112",
+        "#7 button \"保存\" @1138,112",
+        "#8 textarea \"正文\" = \"Quarterly heading Body paragraph stays normal.\" @640,440",
+        "#9 text \"Quarterly heading\" @290,214",
+        "#10 text \"Body paragraph stays normal.\" @350,266"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "done",
+        "textContains": "已保存"
+      }
+    },
+    {
+      "name": "dialog-cancel",
+      "task": "取消删除，点击“取消”",
+      "image": "fixtures/confirm-delete.jpg",
+      "elements": [
+        "#1 text \"删除邮件？\" @640,292",
+        "#2 text \"这封邮件将被移到“垃圾邮件”。\" @640,342",
+        "#3 checkbox \"不再询问\" @470,420",
+        "#4 button \"取消\" @540,496",
+        "#5 button \"删除\" @740,496"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 4
+      }
+    },
+    {
+      "name": "dialog-delete",
+      "task": "确认删除这封邮件",
+      "image": "fixtures/confirm-delete.jpg",
+      "elements": [
+        "#1 text \"删除邮件？\" @640,292",
+        "#2 text \"这封邮件将被移到“垃圾邮件”。\" @640,342",
+        "#3 checkbox \"不再询问\" @470,420",
+        "#4 button \"取消\" @540,496",
+        "#5 button \"删除\" @740,496"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 5
+      }
+    },
+    {
+      "name": "dialog-checkbox",
+      "task": "勾选“不再询问”",
+      "image": "fixtures/confirm-delete.jpg",
+      "elements": [
+        "#1 text \"删除邮件？\" @640,292",
+        "#2 text \"这封邮件将被移到“垃圾邮件”。\" @640,342",
+        "#3 checkbox \"不再询问\" @470,420",
+        "#4 button \"取消\" @540,496",
+        "#5 button \"删除\" @740,496"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 3
+      }
+    },
+    {
+      "name": "dialog-say",
+      "task": "用 say 记录“正在确认删除”",
+      "image": "fixtures/confirm-delete.jpg",
+      "elements": [
+        "#1 text \"删除邮件？\" @640,292",
+        "#2 text \"这封邮件将被移到“垃圾邮件”。\" @640,342",
+        "#3 checkbox \"不再询问\" @470,420",
+        "#4 button \"取消\" @540,496",
+        "#5 button \"删除\" @740,496"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "say",
+        "textContains": "正在确认删除"
+      }
+    },
+    {
+      "name": "dialog-fail",
+      "task": "无法删除该邮件，输出 fail 并说明“没有权限”",
+      "image": "fixtures/confirm-delete.jpg",
+      "elements": [
+        "#1 text \"删除邮件？\" @640,292",
+        "#2 text \"这封邮件将被移到“垃圾邮件”。\" @640,342",
+        "#3 checkbox \"不再询问\" @470,420",
+        "#4 button \"取消\" @540,496",
+        "#5 button \"删除\" @740,496"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "fail",
+        "textContains": "没有权限"
+      }
+    },
+    {
+      "name": "dialog-point-cancel",
+      "task": "只标记“取消”按钮的位置，不要点击",
+      "image": "fixtures/confirm-delete.jpg",
+      "elements": [
+        "#1 text \"删除邮件？\" @640,292",
+        "#2 text \"这封邮件将被移到“垃圾邮件”。\" @640,342",
+        "#3 checkbox \"不再询问\" @470,420",
+        "#4 button \"取消\" @540,496",
+        "#5 button \"删除\" @740,496"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "point",
+        "element": 4
+      }
+    },
+    {
+      "name": "settings-toggle-dock",
+      "task": "勾选“自动隐藏程序坞”",
+      "image": "fixtures/settings.jpg",
+      "elements": [
+        "#1 row \"Wi-Fi\" @195,170",
+        "#2 row \"蓝牙\" @195,222",
+        "#3 row \"外观\" @195,274",
+        "#4 row \"桌面与程序坞\" @195,326",
+        "#5 row \"显示器\" @195,378",
+        "#6 row \"键盘\" @195,430",
+        "#7 text \"外观\" @400,168",
+        "#8 checkbox \"自动隐藏程序坞\" @450,224",
+        "#9 checkbox \"显示路径栏\" @450,274",
+        "#10 checkbox \"使用深色模式\" @450,324",
+        "#11 popup \"外观模式\" = \"浅色\" @730,372",
+        "#12 checkbox \"自动切换\" (disabled) @450,420",
+        "#13 popup \"强调色\" = \"蓝色\" @730,462",
+        "#14 button \"完成\" @1120,690"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 8
+      }
+    },
+    {
+      "name": "settings-select-appearance",
+      "task": "把外观模式改为“深色”",
+      "image": "fixtures/settings.jpg",
+      "elements": [
+        "#1 row \"Wi-Fi\" @195,170",
+        "#2 row \"蓝牙\" @195,222",
+        "#3 row \"外观\" @195,274",
+        "#4 row \"桌面与程序坞\" @195,326",
+        "#5 row \"显示器\" @195,378",
+        "#6 row \"键盘\" @195,430",
+        "#7 text \"外观\" @400,168",
+        "#8 checkbox \"自动隐藏程序坞\" @450,224",
+        "#9 checkbox \"显示路径栏\" @450,274",
+        "#10 checkbox \"使用深色模式\" @450,324",
+        "#11 popup \"外观模式\" = \"浅色\" @730,372",
+        "#12 checkbox \"自动切换\" (disabled) @450,420",
+        "#13 popup \"强调色\" = \"蓝色\" @730,462",
+        "#14 button \"完成\" @1120,690"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "select",
+        "element": 11,
+        "textContains": "深色"
+      }
+    },
+    {
+      "name": "settings-click-wifi",
+      "task": "点击侧栏的“Wi-Fi”",
+      "image": "fixtures/settings.jpg",
+      "elements": [
+        "#1 row \"Wi-Fi\" @195,170",
+        "#2 row \"蓝牙\" @195,222",
+        "#3 row \"外观\" @195,274",
+        "#4 row \"桌面与程序坞\" @195,326",
+        "#5 row \"显示器\" @195,378",
+        "#6 row \"键盘\" @195,430",
+        "#7 text \"外观\" @400,168",
+        "#8 checkbox \"自动隐藏程序坞\" @450,224",
+        "#9 checkbox \"显示路径栏\" @450,274",
+        "#10 checkbox \"使用深色模式\" @450,324",
+        "#11 popup \"外观模式\" = \"浅色\" @730,372",
+        "#12 checkbox \"自动切换\" (disabled) @450,420",
+        "#13 popup \"强调色\" = \"蓝色\" @730,462",
+        "#14 button \"完成\" @1120,690"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 1
+      }
+    },
+    {
+      "name": "settings-select-accent",
+      "task": "把强调色改为“紫色”",
+      "image": "fixtures/settings.jpg",
+      "elements": [
+        "#1 row \"Wi-Fi\" @195,170",
+        "#2 row \"蓝牙\" @195,222",
+        "#3 row \"外观\" @195,274",
+        "#4 row \"桌面与程序坞\" @195,326",
+        "#5 row \"显示器\" @195,378",
+        "#6 row \"键盘\" @195,430",
+        "#7 text \"外观\" @400,168",
+        "#8 checkbox \"自动隐藏程序坞\" @450,224",
+        "#9 checkbox \"显示路径栏\" @450,274",
+        "#10 checkbox \"使用深色模式\" @450,324",
+        "#11 popup \"外观模式\" = \"浅色\" @730,372",
+        "#12 checkbox \"自动切换\" (disabled) @450,420",
+        "#13 popup \"强调色\" = \"蓝色\" @730,462",
+        "#14 button \"完成\" @1120,690"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "select",
+        "element": 13,
+        "textContains": "紫色"
+      }
+    },
+    {
+      "name": "settings-click-pathbar",
+      "task": "勾选“显示路径栏”",
+      "image": "fixtures/settings.jpg",
+      "elements": [
+        "#1 row \"Wi-Fi\" @195,170",
+        "#2 row \"蓝牙\" @195,222",
+        "#3 row \"外观\" @195,274",
+        "#4 row \"桌面与程序坞\" @195,326",
+        "#5 row \"显示器\" @195,378",
+        "#6 row \"键盘\" @195,430",
+        "#7 text \"外观\" @400,168",
+        "#8 checkbox \"自动隐藏程序坞\" @450,224",
+        "#9 checkbox \"显示路径栏\" @450,274",
+        "#10 checkbox \"使用深色模式\" @450,324",
+        "#11 popup \"外观模式\" = \"浅色\" @730,372",
+        "#12 checkbox \"自动切换\" (disabled) @450,420",
+        "#13 popup \"强调色\" = \"蓝色\" @730,462",
+        "#14 button \"完成\" @1120,690"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 9
+      }
+    },
+    {
+      "name": "settings-done",
+      "task": "设置已完成，输出 done 并总结“已隐藏程序坞”",
+      "image": "fixtures/settings.jpg",
+      "elements": [
+        "#1 row \"Wi-Fi\" @195,170",
+        "#2 row \"蓝牙\" @195,222",
+        "#3 row \"外观\" @195,274",
+        "#4 row \"桌面与程序坞\" @195,326",
+        "#5 row \"显示器\" @195,378",
+        "#6 row \"键盘\" @195,430",
+        "#7 text \"外观\" @400,168",
+        "#8 checkbox \"自动隐藏程序坞\" @450,224",
+        "#9 checkbox \"显示路径栏\" @450,274",
+        "#10 checkbox \"使用深色模式\" @450,324",
+        "#11 popup \"外观模式\" = \"浅色\" @730,372",
+        "#12 checkbox \"自动切换\" (disabled) @450,420",
+        "#13 popup \"强调色\" = \"蓝色\" @730,462",
+        "#14 button \"完成\" @1120,690"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "done",
+        "textContains": "已隐藏程序坞"
+      }
+    },
+    {
+      "name": "settings-point-dock",
+      "task": "只标记侧栏“桌面与程序坞”的位置，不要点击",
+      "image": "fixtures/settings.jpg",
+      "elements": [
+        "#1 row \"Wi-Fi\" @195,170",
+        "#2 row \"蓝牙\" @195,222",
+        "#3 row \"外观\" @195,274",
+        "#4 row \"桌面与程序坞\" @195,326",
+        "#5 row \"显示器\" @195,378",
+        "#6 row \"键盘\" @195,430",
+        "#7 text \"外观\" @400,168",
+        "#8 checkbox \"自动隐藏程序坞\" @450,224",
+        "#9 checkbox \"显示路径栏\" @450,274",
+        "#10 checkbox \"使用深色模式\" @450,324",
+        "#11 popup \"外观模式\" = \"浅色\" @730,372",
+        "#12 checkbox \"自动切换\" (disabled) @450,420",
+        "#13 popup \"强调色\" = \"蓝色\" @730,462",
+        "#14 button \"完成\" @1120,690"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "point",
+        "element": 4
+      }
+    },
+    {
+      "name": "settings-move-done",
+      "task": "把鼠标移到“完成”按钮上，不要点击",
+      "image": "fixtures/settings.jpg",
+      "elements": [
+        "#1 row \"Wi-Fi\" @195,170",
+        "#2 row \"蓝牙\" @195,222",
+        "#3 row \"外观\" @195,274",
+        "#4 row \"桌面与程序坞\" @195,326",
+        "#5 row \"显示器\" @195,378",
+        "#6 row \"键盘\" @195,430",
+        "#7 text \"外观\" @400,168",
+        "#8 checkbox \"自动隐藏程序坞\" @450,224",
+        "#9 checkbox \"显示路径栏\" @450,274",
+        "#10 checkbox \"使用深色模式\" @450,324",
+        "#11 popup \"外观模式\" = \"浅色\" @730,372",
+        "#12 checkbox \"自动切换\" (disabled) @450,420",
+        "#13 popup \"强调色\" = \"蓝色\" @730,462",
+        "#14 button \"完成\" @1120,690"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "move",
+        "element": 14
+      }
+    },
+    {
+      "name": "shop-click-search",
+      "task": "点击页面搜索框，准备搜索商品",
+      "image": "fixtures/browser-shop.jpg",
+      "elements": [
+        "#1 link \"首页\" @125,112",
+        "#2 link \"购物车\" @1085,112",
+        "#3 searchfield \"搜索商品\" @870,112",
+        "#4 popup \"筛选\" = \"全部\" @340,172",
+        "#5 link \"机械键盘\" @220,262",
+        "#6 text \"¥399\" @150,314",
+        "#7 button \"加入购物车\" @220,488",
+        "#8 link \"人体工学鼠标\" @540,262",
+        "#9 text \"¥199\" @470,314",
+        "#10 button \"加入购物车\" @540,488",
+        "#11 link \"4K 显示器\" @860,262",
+        "#12 text \"¥2499\" @790,314",
+        "#13 button \"加入购物车\" @860,488",
+        "#14 link \"上一页\" @990,676",
+        "#15 link \"下一页\" @1125,676"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 3
+      }
+    },
+    {
+      "name": "shop-type-search",
+      "task": "在搜索框输入“键盘”",
+      "image": "fixtures/browser-shop.jpg",
+      "elements": [
+        "#1 link \"首页\" @125,112",
+        "#2 link \"购物车\" @1085,112",
+        "#3 searchfield \"搜索商品\" @870,112",
+        "#4 popup \"筛选\" = \"全部\" @340,172",
+        "#5 link \"机械键盘\" @220,262",
+        "#6 text \"¥399\" @150,314",
+        "#7 button \"加入购物车\" @220,488",
+        "#8 link \"人体工学鼠标\" @540,262",
+        "#9 text \"¥199\" @470,314",
+        "#10 button \"加入购物车\" @540,488",
+        "#11 link \"4K 显示器\" @860,262",
+        "#12 text \"¥2499\" @790,314",
+        "#13 button \"加入购物车\" @860,488",
+        "#14 link \"上一页\" @990,676",
+        "#15 link \"下一页\" @1125,676"
+      ],
+      "history": [
+        {
+          "a": "click #3 left 1 [searchfield \"搜索商品\" @870,112]",
+          "r": "ok"
+        }
+      ],
+      "notes": "搜索框已聚焦",
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "type",
+        "textContains": "键盘"
+      }
+    },
+    {
+      "name": "shop-select-filter",
+      "task": "把筛选下拉框改为“价格从低到高”",
+      "image": "fixtures/browser-shop.jpg",
+      "elements": [
+        "#1 link \"首页\" @125,112",
+        "#2 link \"购物车\" @1085,112",
+        "#3 searchfield \"搜索商品\" @870,112",
+        "#4 popup \"筛选\" = \"全部\" @340,172",
+        "#5 link \"机械键盘\" @220,262",
+        "#6 text \"¥399\" @150,314",
+        "#7 button \"加入购物车\" @220,488",
+        "#8 link \"人体工学鼠标\" @540,262",
+        "#9 text \"¥199\" @470,314",
+        "#10 button \"加入购物车\" @540,488",
+        "#11 link \"4K 显示器\" @860,262",
+        "#12 text \"¥2499\" @790,314",
+        "#13 button \"加入购物车\" @860,488",
+        "#14 link \"上一页\" @990,676",
+        "#15 link \"下一页\" @1125,676"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "select",
+        "element": 4,
+        "textContains": "价格从低到高"
+      }
+    },
+    {
+      "name": "shop-open-keyboard",
+      "task": "打开“机械键盘”的商品详情",
+      "image": "fixtures/browser-shop.jpg",
+      "elements": [
+        "#1 link \"首页\" @125,112",
+        "#2 link \"购物车\" @1085,112",
+        "#3 searchfield \"搜索商品\" @870,112",
+        "#4 popup \"筛选\" = \"全部\" @340,172",
+        "#5 link \"机械键盘\" @220,262",
+        "#6 text \"¥399\" @150,314",
+        "#7 button \"加入购物车\" @220,488",
+        "#8 link \"人体工学鼠标\" @540,262",
+        "#9 text \"¥199\" @470,314",
+        "#10 button \"加入购物车\" @540,488",
+        "#11 link \"4K 显示器\" @860,262",
+        "#12 text \"¥2499\" @790,314",
+        "#13 button \"加入购物车\" @860,488",
+        "#14 link \"上一页\" @990,676",
+        "#15 link \"下一页\" @1125,676"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 5
+      }
+    },
+    {
+      "name": "shop-add-mouse",
+      "task": "把“人体工学鼠标”加入购物车",
+      "image": "fixtures/browser-shop.jpg",
+      "elements": [
+        "#1 link \"首页\" @125,112",
+        "#2 link \"购物车\" @1085,112",
+        "#3 searchfield \"搜索商品\" @870,112",
+        "#4 popup \"筛选\" = \"全部\" @340,172",
+        "#5 link \"机械键盘\" @220,262",
+        "#6 text \"¥399\" @150,314",
+        "#7 button \"加入购物车\" @220,488",
+        "#8 link \"人体工学鼠标\" @540,262",
+        "#9 text \"¥199\" @470,314",
+        "#10 button \"加入购物车\" @540,488",
+        "#11 link \"4K 显示器\" @860,262",
+        "#12 text \"¥2499\" @790,314",
+        "#13 button \"加入购物车\" @860,488",
+        "#14 link \"上一页\" @990,676",
+        "#15 link \"下一页\" @1125,676"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 10
+      }
+    },
+    {
+      "name": "shop-add-monitor",
+      "task": "把“4K 显示器”加入购物车",
+      "image": "fixtures/browser-shop.jpg",
+      "elements": [
+        "#1 link \"首页\" @125,112",
+        "#2 link \"购物车\" @1085,112",
+        "#3 searchfield \"搜索商品\" @870,112",
+        "#4 popup \"筛选\" = \"全部\" @340,172",
+        "#5 link \"机械键盘\" @220,262",
+        "#6 text \"¥399\" @150,314",
+        "#7 button \"加入购物车\" @220,488",
+        "#8 link \"人体工学鼠标\" @540,262",
+        "#9 text \"¥199\" @470,314",
+        "#10 button \"加入购物车\" @540,488",
+        "#11 link \"4K 显示器\" @860,262",
+        "#12 text \"¥2499\" @790,314",
+        "#13 button \"加入购物车\" @860,488",
+        "#14 link \"上一页\" @990,676",
+        "#15 link \"下一页\" @1125,676"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 13
+      }
+    },
+    {
+      "name": "shop-scroll-monitor",
+      "task": "在“4K 显示器”标题上向下滚动 600 像素",
+      "image": "fixtures/browser-shop.jpg",
+      "elements": [
+        "#1 link \"首页\" @125,112",
+        "#2 link \"购物车\" @1085,112",
+        "#3 searchfield \"搜索商品\" @870,112",
+        "#4 popup \"筛选\" = \"全部\" @340,172",
+        "#5 link \"机械键盘\" @220,262",
+        "#6 text \"¥399\" @150,314",
+        "#7 button \"加入购物车\" @220,488",
+        "#8 link \"人体工学鼠标\" @540,262",
+        "#9 text \"¥199\" @470,314",
+        "#10 button \"加入购物车\" @540,488",
+        "#11 link \"4K 显示器\" @860,262",
+        "#12 text \"¥2499\" @790,314",
+        "#13 button \"加入购物车\" @860,488",
+        "#14 link \"上一页\" @990,676",
+        "#15 link \"下一页\" @1125,676"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "scroll",
+        "element": 11
+      }
+    },
+    {
+      "name": "shop-click-next",
+      "task": "点击“下一页”查看后面的商品",
+      "image": "fixtures/browser-shop.jpg",
+      "elements": [
+        "#1 link \"首页\" @125,112",
+        "#2 link \"购物车\" @1085,112",
+        "#3 searchfield \"搜索商品\" @870,112",
+        "#4 popup \"筛选\" = \"全部\" @340,172",
+        "#5 link \"机械键盘\" @220,262",
+        "#6 text \"¥399\" @150,314",
+        "#7 button \"加入购物车\" @220,488",
+        "#8 link \"人体工学鼠标\" @540,262",
+        "#9 text \"¥199\" @470,314",
+        "#10 button \"加入购物车\" @540,488",
+        "#11 link \"4K 显示器\" @860,262",
+        "#12 text \"¥2499\" @790,314",
+        "#13 button \"加入购物车\" @860,488",
+        "#14 link \"上一页\" @990,676",
+        "#15 link \"下一页\" @1125,676"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 15
+      }
+    },
+    {
+      "name": "shop-rightclick-keyboard",
+      "task": "右键点击“机械键盘”链接",
+      "image": "fixtures/browser-shop.jpg",
+      "elements": [
+        "#1 link \"首页\" @125,112",
+        "#2 link \"购物车\" @1085,112",
+        "#3 searchfield \"搜索商品\" @870,112",
+        "#4 popup \"筛选\" = \"全部\" @340,172",
+        "#5 link \"机械键盘\" @220,262",
+        "#6 text \"¥399\" @150,314",
+        "#7 button \"加入购物车\" @220,488",
+        "#8 link \"人体工学鼠标\" @540,262",
+        "#9 text \"¥199\" @470,314",
+        "#10 button \"加入购物车\" @540,488",
+        "#11 link \"4K 显示器\" @860,262",
+        "#12 text \"¥2499\" @790,314",
+        "#13 button \"加入购物车\" @860,488",
+        "#14 link \"上一页\" @990,676",
+        "#15 link \"下一页\" @1125,676"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "right",
+        "element": 5
+      }
+    },
+    {
+      "name": "shop-done",
+      "task": "已经把人体工学鼠标加入购物车，输出 done 并总结“人体工学鼠标已加入购物车”",
+      "image": "fixtures/browser-shop-added.jpg",
+      "elements": [
+        "#1 link \"首页\" @125,112",
+        "#2 link \"购物车 (1)\" @1085,112",
+        "#3 searchfield \"搜索商品\" @870,112",
+        "#4 popup \"筛选\" = \"全部\" @340,172",
+        "#5 link \"机械键盘\" @220,262",
+        "#6 text \"¥399\" @150,314",
+        "#7 button \"加入购物车\" @220,488",
+        "#8 link \"人体工学鼠标\" @540,262",
+        "#9 text \"¥199\" @470,314",
+        "#10 button \"已加入\" (disabled) @540,488",
+        "#11 link \"4K 显示器\" @860,262",
+        "#12 text \"¥2499\" @790,314",
+        "#13 button \"加入购物车\" @860,488",
+        "#14 link \"上一页\" @990,676",
+        "#15 link \"下一页\" @1125,676"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "done",
+        "textContains": "加入购物车"
+      }
+    },
+    {
+      "name": "calc-click-seven",
+      "task": "点击数字 7 按钮",
+      "image": "fixtures/calculator.jpg",
+      "elements": [
+        "#1 text \"0\" @640,165",
+        "#2 button \"C\" @445,268",
+        "#3 button \"±\" @570,268",
+        "#4 button \"%\" @695,268",
+        "#5 button \"÷\" @820,268",
+        "#6 button \"7\" @445,346",
+        "#7 button \"8\" @570,346",
+        "#8 button \"9\" @695,346",
+        "#9 button \"×\" @820,346",
+        "#10 button \"4\" @445,424",
+        "#11 button \"5\" @570,424",
+        "#12 button \"6\" @695,424",
+        "#13 button \"−\" @820,424",
+        "#14 button \"1\" @445,502",
+        "#15 button \"2\" @570,502",
+        "#16 button \"3\" @695,502",
+        "#17 button \"+\" @820,502",
+        "#18 button \"0\" @507,580",
+        "#19 button \".\" @695,580",
+        "#20 button \"=\" @820,580"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 6
+      }
+    },
+    {
+      "name": "calc-click-clear",
+      "task": "点击清除按钮 C 清零",
+      "image": "fixtures/calculator.jpg",
+      "elements": [
+        "#1 text \"0\" @640,165",
+        "#2 button \"C\" @445,268",
+        "#3 button \"±\" @570,268",
+        "#4 button \"%\" @695,268",
+        "#5 button \"÷\" @820,268",
+        "#6 button \"7\" @445,346",
+        "#7 button \"8\" @570,346",
+        "#8 button \"9\" @695,346",
+        "#9 button \"×\" @820,346",
+        "#10 button \"4\" @445,424",
+        "#11 button \"5\" @570,424",
+        "#12 button \"6\" @695,424",
+        "#13 button \"−\" @820,424",
+        "#14 button \"1\" @445,502",
+        "#15 button \"2\" @570,502",
+        "#16 button \"3\" @695,502",
+        "#17 button \"+\" @820,502",
+        "#18 button \"0\" @507,580",
+        "#19 button \".\" @695,580",
+        "#20 button \"=\" @820,580"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 2
+      }
+    },
+    {
+      "name": "calc-click-equals",
+      "task": "点击等号按钮得出结果",
+      "image": "fixtures/calculator.jpg",
+      "elements": [
+        "#1 text \"0\" @640,165",
+        "#2 button \"C\" @445,268",
+        "#3 button \"±\" @570,268",
+        "#4 button \"%\" @695,268",
+        "#5 button \"÷\" @820,268",
+        "#6 button \"7\" @445,346",
+        "#7 button \"8\" @570,346",
+        "#8 button \"9\" @695,346",
+        "#9 button \"×\" @820,346",
+        "#10 button \"4\" @445,424",
+        "#11 button \"5\" @570,424",
+        "#12 button \"6\" @695,424",
+        "#13 button \"−\" @820,424",
+        "#14 button \"1\" @445,502",
+        "#15 button \"2\" @570,502",
+        "#16 button \"3\" @695,502",
+        "#17 button \"+\" @820,502",
+        "#18 button \"0\" @507,580",
+        "#19 button \".\" @695,580",
+        "#20 button \"=\" @820,580"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 20
+      }
+    },
+    {
+      "name": "calc-move-multiply",
+      "task": "把鼠标移到乘号按钮上，不要点击",
+      "image": "fixtures/calculator.jpg",
+      "elements": [
+        "#1 text \"0\" @640,165",
+        "#2 button \"C\" @445,268",
+        "#3 button \"±\" @570,268",
+        "#4 button \"%\" @695,268",
+        "#5 button \"÷\" @820,268",
+        "#6 button \"7\" @445,346",
+        "#7 button \"8\" @570,346",
+        "#8 button \"9\" @695,346",
+        "#9 button \"×\" @820,346",
+        "#10 button \"4\" @445,424",
+        "#11 button \"5\" @570,424",
+        "#12 button \"6\" @695,424",
+        "#13 button \"−\" @820,424",
+        "#14 button \"1\" @445,502",
+        "#15 button \"2\" @570,502",
+        "#16 button \"3\" @695,502",
+        "#17 button \"+\" @820,502",
+        "#18 button \"0\" @507,580",
+        "#19 button \".\" @695,580",
+        "#20 button \"=\" @820,580"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "move",
+        "element": 9
+      }
+    },
+    {
+      "name": "calc-point-zero",
+      "task": "只标记数字 0 按钮的位置，不要点击",
+      "image": "fixtures/calculator.jpg",
+      "elements": [
+        "#1 text \"0\" @640,165",
+        "#2 button \"C\" @445,268",
+        "#3 button \"±\" @570,268",
+        "#4 button \"%\" @695,268",
+        "#5 button \"÷\" @820,268",
+        "#6 button \"7\" @445,346",
+        "#7 button \"8\" @570,346",
+        "#8 button \"9\" @695,346",
+        "#9 button \"×\" @820,346",
+        "#10 button \"4\" @445,424",
+        "#11 button \"5\" @570,424",
+        "#12 button \"6\" @695,424",
+        "#13 button \"−\" @820,424",
+        "#14 button \"1\" @445,502",
+        "#15 button \"2\" @570,502",
+        "#16 button \"3\" @695,502",
+        "#17 button \"+\" @820,502",
+        "#18 button \"0\" @507,580",
+        "#19 button \".\" @695,580",
+        "#20 button \"=\" @820,580"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "point",
+        "element": 18
+      }
+    },
+    {
+      "name": "calc-rightclick-percent",
+      "task": "右键点击百分号按钮",
+      "image": "fixtures/calculator.jpg",
+      "elements": [
+        "#1 text \"0\" @640,165",
+        "#2 button \"C\" @445,268",
+        "#3 button \"±\" @570,268",
+        "#4 button \"%\" @695,268",
+        "#5 button \"÷\" @820,268",
+        "#6 button \"7\" @445,346",
+        "#7 button \"8\" @570,346",
+        "#8 button \"9\" @695,346",
+        "#9 button \"×\" @820,346",
+        "#10 button \"4\" @445,424",
+        "#11 button \"5\" @570,424",
+        "#12 button \"6\" @695,424",
+        "#13 button \"−\" @820,424",
+        "#14 button \"1\" @445,502",
+        "#15 button \"2\" @570,502",
+        "#16 button \"3\" @695,502",
+        "#17 button \"+\" @820,502",
+        "#18 button \"0\" @507,580",
+        "#19 button \".\" @695,580",
+        "#20 button \"=\" @820,580"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "right",
+        "element": 4
+      }
+    },
+    {
+      "name": "calc-click-plus",
+      "task": "点击加号按钮",
+      "image": "fixtures/calculator.jpg",
+      "elements": [
+        "#1 text \"0\" @640,165",
+        "#2 button \"C\" @445,268",
+        "#3 button \"±\" @570,268",
+        "#4 button \"%\" @695,268",
+        "#5 button \"÷\" @820,268",
+        "#6 button \"7\" @445,346",
+        "#7 button \"8\" @570,346",
+        "#8 button \"9\" @695,346",
+        "#9 button \"×\" @820,346",
+        "#10 button \"4\" @445,424",
+        "#11 button \"5\" @570,424",
+        "#12 button \"6\" @695,424",
+        "#13 button \"−\" @820,424",
+        "#14 button \"1\" @445,502",
+        "#15 button \"2\" @570,502",
+        "#16 button \"3\" @695,502",
+        "#17 button \"+\" @820,502",
+        "#18 button \"0\" @507,580",
+        "#19 button \".\" @695,580",
+        "#20 button \"=\" @820,580"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 17
+      }
+    },
+    {
+      "name": "sheet-double-d2",
+      "task": "双击 D2 单元格（270）进入编辑",
+      "image": "fixtures/spreadsheet.jpg",
+      "elements": [
+        "#1 button \"插入\" @112,112",
+        "#2 button \"图表\" @202,112",
+        "#3 button \"格式\" @292,112",
+        "#4 popup \"数字格式\" = \"常规\" @1105,112",
+        "#5 cell \"A1\" = \"区域\" @410,197",
+        "#6 cell \"B1\" = \"一月\" @630,197",
+        "#7 cell \"C1\" = \"二月\" @850,197",
+        "#8 cell \"D1\" = \"合计\" @1070,197",
+        "#9 cell \"A2\" = \"华东\" @410,239",
+        "#10 cell \"B2\" = \"120\" @630,239",
+        "#11 cell \"C2\" = \"150\" @850,239",
+        "#12 cell \"D2\" = \"270\" @1070,239",
+        "#13 cell \"A3\" = \"华北\" @410,281",
+        "#14 cell \"B3\" = \"80\" @630,281",
+        "#15 cell \"C3\" = \"90\" @850,281",
+        "#16 cell \"D3\" = \"170\" @1070,281",
+        "#17 cell \"A4\" = \"合计\" @410,323",
+        "#18 cell \"B4\" = \"200\" @630,323",
+        "#19 cell \"C4\" = \"240\" @850,323",
+        "#20 cell \"D4\" = \"440\" @1070,323"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "double",
+        "element": 12
+      }
+    },
+    {
+      "name": "sheet-click-b3",
+      "task": "单击 B3 单元格（80）",
+      "image": "fixtures/spreadsheet.jpg",
+      "elements": [
+        "#1 button \"插入\" @112,112",
+        "#2 button \"图表\" @202,112",
+        "#3 button \"格式\" @292,112",
+        "#4 popup \"数字格式\" = \"常规\" @1105,112",
+        "#5 cell \"A1\" = \"区域\" @410,197",
+        "#6 cell \"B1\" = \"一月\" @630,197",
+        "#7 cell \"C1\" = \"二月\" @850,197",
+        "#8 cell \"D1\" = \"合计\" @1070,197",
+        "#9 cell \"A2\" = \"华东\" @410,239",
+        "#10 cell \"B2\" = \"120\" @630,239",
+        "#11 cell \"C2\" = \"150\" @850,239",
+        "#12 cell \"D2\" = \"270\" @1070,239",
+        "#13 cell \"A3\" = \"华北\" @410,281",
+        "#14 cell \"B3\" = \"80\" @630,281",
+        "#15 cell \"C3\" = \"90\" @850,281",
+        "#16 cell \"D3\" = \"170\" @1070,281",
+        "#17 cell \"A4\" = \"合计\" @410,323",
+        "#18 cell \"B4\" = \"200\" @630,323",
+        "#19 cell \"C4\" = \"240\" @850,323",
+        "#20 cell \"D4\" = \"440\" @1070,323"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 14
+      }
+    },
+    {
+      "name": "sheet-select-format",
+      "task": "把数字格式改为“货币”",
+      "image": "fixtures/spreadsheet.jpg",
+      "elements": [
+        "#1 button \"插入\" @112,112",
+        "#2 button \"图表\" @202,112",
+        "#3 button \"格式\" @292,112",
+        "#4 popup \"数字格式\" = \"常规\" @1105,112",
+        "#5 cell \"A1\" = \"区域\" @410,197",
+        "#6 cell \"B1\" = \"一月\" @630,197",
+        "#7 cell \"C1\" = \"二月\" @850,197",
+        "#8 cell \"D1\" = \"合计\" @1070,197",
+        "#9 cell \"A2\" = \"华东\" @410,239",
+        "#10 cell \"B2\" = \"120\" @630,239",
+        "#11 cell \"C2\" = \"150\" @850,239",
+        "#12 cell \"D2\" = \"270\" @1070,239",
+        "#13 cell \"A3\" = \"华北\" @410,281",
+        "#14 cell \"B3\" = \"80\" @630,281",
+        "#15 cell \"C3\" = \"90\" @850,281",
+        "#16 cell \"D3\" = \"170\" @1070,281",
+        "#17 cell \"A4\" = \"合计\" @410,323",
+        "#18 cell \"B4\" = \"200\" @630,323",
+        "#19 cell \"C4\" = \"240\" @850,323",
+        "#20 cell \"D4\" = \"440\" @1070,323"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "select",
+        "element": 4,
+        "textContains": "货币"
+      }
+    },
+    {
+      "name": "sheet-type-d2",
+      "task": "把 D2 的值改为 300",
+      "image": "fixtures/spreadsheet.jpg",
+      "elements": [
+        "#1 button \"插入\" @112,112",
+        "#2 button \"图表\" @202,112",
+        "#3 button \"格式\" @292,112",
+        "#4 popup \"数字格式\" = \"常规\" @1105,112",
+        "#5 cell \"A1\" = \"区域\" @410,197",
+        "#6 cell \"B1\" = \"一月\" @630,197",
+        "#7 cell \"C1\" = \"二月\" @850,197",
+        "#8 cell \"D1\" = \"合计\" @1070,197",
+        "#9 cell \"A2\" = \"华东\" @410,239",
+        "#10 cell \"B2\" = \"120\" @630,239",
+        "#11 cell \"C2\" = \"150\" @850,239",
+        "#12 cell \"D2\" = \"270\" @1070,239",
+        "#13 cell \"A3\" = \"华北\" @410,281",
+        "#14 cell \"B3\" = \"80\" @630,281",
+        "#15 cell \"C3\" = \"90\" @850,281",
+        "#16 cell \"D3\" = \"170\" @1070,281",
+        "#17 cell \"A4\" = \"合计\" @410,323",
+        "#18 cell \"B4\" = \"200\" @630,323",
+        "#19 cell \"C4\" = \"240\" @850,323",
+        "#20 cell \"D4\" = \"440\" @1070,323"
+      ],
+      "history": [
+        {
+          "a": "double #12 left 2 [cell \"D2\" = \"270\" @1070,239]",
+          "r": "ok"
+        }
+      ],
+      "notes": "D2 正在编辑",
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "type",
+        "textContains": "300"
+      }
+    },
+    {
+      "name": "sheet-click-format",
+      "task": "点击“格式”按钮打开格式面板",
+      "image": "fixtures/spreadsheet.jpg",
+      "elements": [
+        "#1 button \"插入\" @112,112",
+        "#2 button \"图表\" @202,112",
+        "#3 button \"格式\" @292,112",
+        "#4 popup \"数字格式\" = \"常规\" @1105,112",
+        "#5 cell \"A1\" = \"区域\" @410,197",
+        "#6 cell \"B1\" = \"一月\" @630,197",
+        "#7 cell \"C1\" = \"二月\" @850,197",
+        "#8 cell \"D1\" = \"合计\" @1070,197",
+        "#9 cell \"A2\" = \"华东\" @410,239",
+        "#10 cell \"B2\" = \"120\" @630,239",
+        "#11 cell \"C2\" = \"150\" @850,239",
+        "#12 cell \"D2\" = \"270\" @1070,239",
+        "#13 cell \"A3\" = \"华北\" @410,281",
+        "#14 cell \"B3\" = \"80\" @630,281",
+        "#15 cell \"C3\" = \"90\" @850,281",
+        "#16 cell \"D3\" = \"170\" @1070,281",
+        "#17 cell \"A4\" = \"合计\" @410,323",
+        "#18 cell \"B4\" = \"200\" @630,323",
+        "#19 cell \"C4\" = \"240\" @850,323",
+        "#20 cell \"D4\" = \"440\" @1070,323"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 3
+      }
+    },
+    {
+      "name": "sheet-move-chart",
+      "task": "把鼠标移到“图表”按钮上，不要点击",
+      "image": "fixtures/spreadsheet.jpg",
+      "elements": [
+        "#1 button \"插入\" @112,112",
+        "#2 button \"图表\" @202,112",
+        "#3 button \"格式\" @292,112",
+        "#4 popup \"数字格式\" = \"常规\" @1105,112",
+        "#5 cell \"A1\" = \"区域\" @410,197",
+        "#6 cell \"B1\" = \"一月\" @630,197",
+        "#7 cell \"C1\" = \"二月\" @850,197",
+        "#8 cell \"D1\" = \"合计\" @1070,197",
+        "#9 cell \"A2\" = \"华东\" @410,239",
+        "#10 cell \"B2\" = \"120\" @630,239",
+        "#11 cell \"C2\" = \"150\" @850,239",
+        "#12 cell \"D2\" = \"270\" @1070,239",
+        "#13 cell \"A3\" = \"华北\" @410,281",
+        "#14 cell \"B3\" = \"80\" @630,281",
+        "#15 cell \"C3\" = \"90\" @850,281",
+        "#16 cell \"D3\" = \"170\" @1070,281",
+        "#17 cell \"A4\" = \"合计\" @410,323",
+        "#18 cell \"B4\" = \"200\" @630,323",
+        "#19 cell \"C4\" = \"240\" @850,323",
+        "#20 cell \"D4\" = \"440\" @1070,323"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "move",
+        "element": 2
+      }
+    },
+    {
+      "name": "sheet-scroll-a2",
+      "task": "在“华东”这一行上向下滚动 600 像素",
+      "image": "fixtures/spreadsheet.jpg",
+      "elements": [
+        "#1 button \"插入\" @112,112",
+        "#2 button \"图表\" @202,112",
+        "#3 button \"格式\" @292,112",
+        "#4 popup \"数字格式\" = \"常规\" @1105,112",
+        "#5 cell \"A1\" = \"区域\" @410,197",
+        "#6 cell \"B1\" = \"一月\" @630,197",
+        "#7 cell \"C1\" = \"二月\" @850,197",
+        "#8 cell \"D1\" = \"合计\" @1070,197",
+        "#9 cell \"A2\" = \"华东\" @410,239",
+        "#10 cell \"B2\" = \"120\" @630,239",
+        "#11 cell \"C2\" = \"150\" @850,239",
+        "#12 cell \"D2\" = \"270\" @1070,239",
+        "#13 cell \"A3\" = \"华北\" @410,281",
+        "#14 cell \"B3\" = \"80\" @630,281",
+        "#15 cell \"C3\" = \"90\" @850,281",
+        "#16 cell \"D3\" = \"170\" @1070,281",
+        "#17 cell \"A4\" = \"合计\" @410,323",
+        "#18 cell \"B4\" = \"200\" @630,323",
+        "#19 cell \"C4\" = \"240\" @850,323",
+        "#20 cell \"D4\" = \"440\" @1070,323"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "scroll",
+        "element": 9
+      }
+    },
+    {
+      "name": "sheet-click-d4",
+      "task": "单击 D4 单元格（440）",
+      "image": "fixtures/spreadsheet.jpg",
+      "elements": [
+        "#1 button \"插入\" @112,112",
+        "#2 button \"图表\" @202,112",
+        "#3 button \"格式\" @292,112",
+        "#4 popup \"数字格式\" = \"常规\" @1105,112",
+        "#5 cell \"A1\" = \"区域\" @410,197",
+        "#6 cell \"B1\" = \"一月\" @630,197",
+        "#7 cell \"C1\" = \"二月\" @850,197",
+        "#8 cell \"D1\" = \"合计\" @1070,197",
+        "#9 cell \"A2\" = \"华东\" @410,239",
+        "#10 cell \"B2\" = \"120\" @630,239",
+        "#11 cell \"C2\" = \"150\" @850,239",
+        "#12 cell \"D2\" = \"270\" @1070,239",
+        "#13 cell \"A3\" = \"华北\" @410,281",
+        "#14 cell \"B3\" = \"80\" @630,281",
+        "#15 cell \"C3\" = \"90\" @850,281",
+        "#16 cell \"D3\" = \"170\" @1070,281",
+        "#17 cell \"A4\" = \"合计\" @410,323",
+        "#18 cell \"B4\" = \"200\" @630,323",
+        "#19 cell \"C4\" = \"240\" @850,323",
+        "#20 cell \"D4\" = \"440\" @1070,323"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 20
+      }
+    },
+    {
+      "name": "preview-click-rotate",
+      "task": "点击旋转按钮",
+      "image": "fixtures/preview-toolbar.jpg",
+      "elements": [
+        "#1 button \"旋转\" @112,112",
+        "#2 button \"裁剪\" @202,112",
+        "#3 button \"标记\" @292,112",
+        "#4 button \"分享\" @382,112",
+        "#5 button \"缩小\" @935,112",
+        "#6 button \"放大\" @1015,112",
+        "#7 button \"检查器\" @1135,112",
+        "#8 image \"source.jpg\" @475,435",
+        "#9 popup \"缩放\" = \"100%\" @1060,196",
+        "#10 popup \"色彩空间\" = \"sRGB\" @1060,246",
+        "#11 text \"尺寸 1280 × 800\" @1060,304",
+        "#12 checkbox \"显示缩略图\" @990,370"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 1
+      }
+    },
+    {
+      "name": "preview-click-markup",
+      "task": "点击“标记”按钮进入标注",
+      "image": "fixtures/preview-toolbar.jpg",
+      "elements": [
+        "#1 button \"旋转\" @112,112",
+        "#2 button \"裁剪\" @202,112",
+        "#3 button \"标记\" @292,112",
+        "#4 button \"分享\" @382,112",
+        "#5 button \"缩小\" @935,112",
+        "#6 button \"放大\" @1015,112",
+        "#7 button \"检查器\" @1135,112",
+        "#8 image \"source.jpg\" @475,435",
+        "#9 popup \"缩放\" = \"100%\" @1060,196",
+        "#10 popup \"色彩空间\" = \"sRGB\" @1060,246",
+        "#11 text \"尺寸 1280 × 800\" @1060,304",
+        "#12 checkbox \"显示缩略图\" @990,370"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 3
+      }
+    },
+    {
+      "name": "preview-select-color",
+      "task": "把色彩空间改为“Display P3”",
+      "image": "fixtures/preview-toolbar.jpg",
+      "elements": [
+        "#1 button \"旋转\" @112,112",
+        "#2 button \"裁剪\" @202,112",
+        "#3 button \"标记\" @292,112",
+        "#4 button \"分享\" @382,112",
+        "#5 button \"缩小\" @935,112",
+        "#6 button \"放大\" @1015,112",
+        "#7 button \"检查器\" @1135,112",
+        "#8 image \"source.jpg\" @475,435",
+        "#9 popup \"缩放\" = \"100%\" @1060,196",
+        "#10 popup \"色彩空间\" = \"sRGB\" @1060,246",
+        "#11 text \"尺寸 1280 × 800\" @1060,304",
+        "#12 checkbox \"显示缩略图\" @990,370"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "select",
+        "element": 10,
+        "textContains": "Display P3"
+      }
+    },
+    {
+      "name": "preview-click-zoom-in",
+      "task": "点击放大按钮",
+      "image": "fixtures/preview-toolbar.jpg",
+      "elements": [
+        "#1 button \"旋转\" @112,112",
+        "#2 button \"裁剪\" @202,112",
+        "#3 button \"标记\" @292,112",
+        "#4 button \"分享\" @382,112",
+        "#5 button \"缩小\" @935,112",
+        "#6 button \"放大\" @1015,112",
+        "#7 button \"检查器\" @1135,112",
+        "#8 image \"source.jpg\" @475,435",
+        "#9 popup \"缩放\" = \"100%\" @1060,196",
+        "#10 popup \"色彩空间\" = \"sRGB\" @1060,246",
+        "#11 text \"尺寸 1280 × 800\" @1060,304",
+        "#12 checkbox \"显示缩略图\" @990,370"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 6
+      }
+    },
+    {
+      "name": "preview-click-image",
+      "task": "点击图片画布以聚焦",
+      "image": "fixtures/preview-toolbar.jpg",
+      "elements": [
+        "#1 button \"旋转\" @112,112",
+        "#2 button \"裁剪\" @202,112",
+        "#3 button \"标记\" @292,112",
+        "#4 button \"分享\" @382,112",
+        "#5 button \"缩小\" @935,112",
+        "#6 button \"放大\" @1015,112",
+        "#7 button \"检查器\" @1135,112",
+        "#8 image \"source.jpg\" @475,435",
+        "#9 popup \"缩放\" = \"100%\" @1060,196",
+        "#10 popup \"色彩空间\" = \"sRGB\" @1060,246",
+        "#11 text \"尺寸 1280 × 800\" @1060,304",
+        "#12 checkbox \"显示缩略图\" @990,370"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 8
+      }
+    },
+    {
+      "name": "preview-point-crop",
+      "task": "只标记“裁剪”按钮的位置，不要点击",
+      "image": "fixtures/preview-toolbar.jpg",
+      "elements": [
+        "#1 button \"旋转\" @112,112",
+        "#2 button \"裁剪\" @202,112",
+        "#3 button \"标记\" @292,112",
+        "#4 button \"分享\" @382,112",
+        "#5 button \"缩小\" @935,112",
+        "#6 button \"放大\" @1015,112",
+        "#7 button \"检查器\" @1135,112",
+        "#8 image \"source.jpg\" @475,435",
+        "#9 popup \"缩放\" = \"100%\" @1060,196",
+        "#10 popup \"色彩空间\" = \"sRGB\" @1060,246",
+        "#11 text \"尺寸 1280 × 800\" @1060,304",
+        "#12 checkbox \"显示缩略图\" @990,370"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "point",
+        "element": 2
+      }
+    },
+    {
+      "name": "preview-click-thumbnail-toggle",
+      "task": "勾选“显示缩略图”",
+      "image": "fixtures/preview-toolbar.jpg",
+      "elements": [
+        "#1 button \"旋转\" @112,112",
+        "#2 button \"裁剪\" @202,112",
+        "#3 button \"标记\" @292,112",
+        "#4 button \"分享\" @382,112",
+        "#5 button \"缩小\" @935,112",
+        "#6 button \"放大\" @1015,112",
+        "#7 button \"检查器\" @1135,112",
+        "#8 image \"source.jpg\" @475,435",
+        "#9 popup \"缩放\" = \"100%\" @1060,196",
+        "#10 popup \"色彩空间\" = \"sRGB\" @1060,246",
+        "#11 text \"尺寸 1280 × 800\" @1060,304",
+        "#12 checkbox \"显示缩略图\" @990,370"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 12
+      }
+    },
+    {
+      "name": "music-double-daoxiang",
+      "task": "双击播放“稻香 - 周杰伦”",
+      "image": "fixtures/media-player.jpg",
+      "elements": [
+        "#1 row \"最近添加\" @170,176",
+        "#2 row \"艺人\" @170,224",
+        "#3 row \"专辑\" @170,272",
+        "#4 row \"歌曲\" @170,320",
+        "#5 searchfield \"搜索\" @1010,112",
+        "#6 button \"随机播放\" @650,112",
+        "#7 row \"晴天 - 周杰伦\" @740,190",
+        "#8 row \"稻香 - 周杰伦\" @740,242",
+        "#9 row \"夜曲 - 周杰伦\" @740,294",
+        "#10 row \"七里香 - 周杰伦\" @740,346",
+        "#11 button \"上一首\" @560,676",
+        "#12 button \"播放\" @665,676",
+        "#13 button \"下一首\" @770,676",
+        "#14 slider \"音量\" @1060,676"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "double",
+        "element": 8
+      }
+    },
+    {
+      "name": "music-click-play",
+      "task": "点击播放按钮开始播放",
+      "image": "fixtures/media-player.jpg",
+      "elements": [
+        "#1 row \"最近添加\" @170,176",
+        "#2 row \"艺人\" @170,224",
+        "#3 row \"专辑\" @170,272",
+        "#4 row \"歌曲\" @170,320",
+        "#5 searchfield \"搜索\" @1010,112",
+        "#6 button \"随机播放\" @650,112",
+        "#7 row \"晴天 - 周杰伦\" @740,190",
+        "#8 row \"稻香 - 周杰伦\" @740,242",
+        "#9 row \"夜曲 - 周杰伦\" @740,294",
+        "#10 row \"七里香 - 周杰伦\" @740,346",
+        "#11 button \"上一首\" @560,676",
+        "#12 button \"播放\" @665,676",
+        "#13 button \"下一首\" @770,676",
+        "#14 slider \"音量\" @1060,676"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 12
+      }
+    },
+    {
+      "name": "music-click-search",
+      "task": "点击搜索框准备搜索歌曲",
+      "image": "fixtures/media-player.jpg",
+      "elements": [
+        "#1 row \"最近添加\" @170,176",
+        "#2 row \"艺人\" @170,224",
+        "#3 row \"专辑\" @170,272",
+        "#4 row \"歌曲\" @170,320",
+        "#5 searchfield \"搜索\" @1010,112",
+        "#6 button \"随机播放\" @650,112",
+        "#7 row \"晴天 - 周杰伦\" @740,190",
+        "#8 row \"稻香 - 周杰伦\" @740,242",
+        "#9 row \"夜曲 - 周杰伦\" @740,294",
+        "#10 row \"七里香 - 周杰伦\" @740,346",
+        "#11 button \"上一首\" @560,676",
+        "#12 button \"播放\" @665,676",
+        "#13 button \"下一首\" @770,676",
+        "#14 slider \"音量\" @1060,676"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 5
+      }
+    },
+    {
+      "name": "music-click-volume",
+      "task": "点击音量滑块",
+      "image": "fixtures/media-player.jpg",
+      "elements": [
+        "#1 row \"最近添加\" @170,176",
+        "#2 row \"艺人\" @170,224",
+        "#3 row \"专辑\" @170,272",
+        "#4 row \"歌曲\" @170,320",
+        "#5 searchfield \"搜索\" @1010,112",
+        "#6 button \"随机播放\" @650,112",
+        "#7 row \"晴天 - 周杰伦\" @740,190",
+        "#8 row \"稻香 - 周杰伦\" @740,242",
+        "#9 row \"夜曲 - 周杰伦\" @740,294",
+        "#10 row \"七里香 - 周杰伦\" @740,346",
+        "#11 button \"上一首\" @560,676",
+        "#12 button \"播放\" @665,676",
+        "#13 button \"下一首\" @770,676",
+        "#14 slider \"音量\" @1060,676"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 14
+      }
+    },
+    {
+      "name": "music-rightclick-yequ",
+      "task": "右键点击“夜曲 - 周杰伦”",
+      "image": "fixtures/media-player.jpg",
+      "elements": [
+        "#1 row \"最近添加\" @170,176",
+        "#2 row \"艺人\" @170,224",
+        "#3 row \"专辑\" @170,272",
+        "#4 row \"歌曲\" @170,320",
+        "#5 searchfield \"搜索\" @1010,112",
+        "#6 button \"随机播放\" @650,112",
+        "#7 row \"晴天 - 周杰伦\" @740,190",
+        "#8 row \"稻香 - 周杰伦\" @740,242",
+        "#9 row \"夜曲 - 周杰伦\" @740,294",
+        "#10 row \"七里香 - 周杰伦\" @740,346",
+        "#11 button \"上一首\" @560,676",
+        "#12 button \"播放\" @665,676",
+        "#13 button \"下一首\" @770,676",
+        "#14 slider \"音量\" @1060,676"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "right",
+        "element": 9
+      }
+    },
+    {
+      "name": "music-click-album",
+      "task": "点击侧栏的“专辑”",
+      "image": "fixtures/media-player.jpg",
+      "elements": [
+        "#1 row \"最近添加\" @170,176",
+        "#2 row \"艺人\" @170,224",
+        "#3 row \"专辑\" @170,272",
+        "#4 row \"歌曲\" @170,320",
+        "#5 searchfield \"搜索\" @1010,112",
+        "#6 button \"随机播放\" @650,112",
+        "#7 row \"晴天 - 周杰伦\" @740,190",
+        "#8 row \"稻香 - 周杰伦\" @740,242",
+        "#9 row \"夜曲 - 周杰伦\" @740,294",
+        "#10 row \"七里香 - 周杰伦\" @740,346",
+        "#11 button \"上一首\" @560,676",
+        "#12 button \"播放\" @665,676",
+        "#13 button \"下一首\" @770,676",
+        "#14 slider \"音量\" @1060,676"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 3
+      }
+    },
+    {
+      "name": "music-say",
+      "task": "用 say 记录“正在播放：稻香”",
+      "image": "fixtures/media-player.jpg",
+      "elements": [
+        "#1 row \"最近添加\" @170,176",
+        "#2 row \"艺人\" @170,224",
+        "#3 row \"专辑\" @170,272",
+        "#4 row \"歌曲\" @170,320",
+        "#5 searchfield \"搜索\" @1010,112",
+        "#6 button \"随机播放\" @650,112",
+        "#7 row \"晴天 - 周杰伦\" @740,190",
+        "#8 row \"稻香 - 周杰伦\" @740,242",
+        "#9 row \"夜曲 - 周杰伦\" @740,294",
+        "#10 row \"七里香 - 周杰伦\" @740,346",
+        "#11 button \"上一首\" @560,676",
+        "#12 button \"播放\" @665,676",
+        "#13 button \"下一首\" @770,676",
+        "#14 slider \"音量\" @1060,676"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "say",
+        "textContains": "正在播放：稻香"
+      }
+    },
+    {
+      "name": "music-done",
+      "task": "歌曲已播放完毕，输出 done 并总结“播放完成”",
+      "image": "fixtures/media-player.jpg",
+      "elements": [
+        "#1 row \"最近添加\" @170,176",
+        "#2 row \"艺人\" @170,224",
+        "#3 row \"专辑\" @170,272",
+        "#4 row \"歌曲\" @170,320",
+        "#5 searchfield \"搜索\" @1010,112",
+        "#6 button \"随机播放\" @650,112",
+        "#7 row \"晴天 - 周杰伦\" @740,190",
+        "#8 row \"稻香 - 周杰伦\" @740,242",
+        "#9 row \"夜曲 - 周杰伦\" @740,294",
+        "#10 row \"七里香 - 周杰伦\" @740,346",
+        "#11 button \"上一首\" @560,676",
+        "#12 button \"播放\" @665,676",
+        "#13 button \"下一首\" @770,676",
+        "#14 slider \"音量\" @1060,676"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "done",
+        "textContains": "播放完成"
+      }
+    },
+    {
+      "name": "chat-type-message",
+      "task": "在输入框中输入“好的，三点见”",
+      "image": "fixtures/chat-window.jpg",
+      "elements": [
+        "#1 row \"产品群\" @185,171",
+        "#2 row \"设计评审\" @185,223",
+        "#3 row \"王敏\" @185,275",
+        "#4 text \"王敏\" @370,110",
+        "#5 text \"下午三点开会吗？\" @500,218",
+        "#6 text \"方案已更新\" @500,278",
+        "#7 textarea \"输入消息\" (focused) @640,658",
+        "#8 button \"附件\" @1020,658",
+        "#9 button \"发送\" @1125,658"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "type",
+        "textContains": "好的，三点见"
+      }
+    },
+    {
+      "name": "chat-click-input",
+      "task": "点击消息输入框",
+      "image": "fixtures/chat-window.jpg",
+      "elements": [
+        "#1 row \"产品群\" @185,171",
+        "#2 row \"设计评审\" @185,223",
+        "#3 row \"王敏\" @185,275",
+        "#4 text \"王敏\" @370,110",
+        "#5 text \"下午三点开会吗？\" @500,218",
+        "#6 text \"方案已更新\" @500,278",
+        "#7 textarea \"输入消息\" (focused) @640,658",
+        "#8 button \"附件\" @1020,658",
+        "#9 button \"发送\" @1125,658"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 7
+      }
+    },
+    {
+      "name": "chat-append-message",
+      "task": "在输入框已有内容“好的”后面追加“，三点见”",
+      "image": "fixtures/chat-window.jpg",
+      "elements": [
+        "#1 row \"产品群\" @185,171",
+        "#2 row \"设计评审\" @185,223",
+        "#3 row \"王敏\" @185,275",
+        "#4 text \"王敏\" @370,110",
+        "#5 text \"下午三点开会吗？\" @500,218",
+        "#6 text \"方案已更新\" @500,278",
+        "#7 textarea \"输入消息\" (focused) @640,658",
+        "#8 button \"附件\" @1020,658",
+        "#9 button \"发送\" @1125,658"
+      ],
+      "history": [
+        {
+          "a": "type \"好的\"",
+          "r": "ok"
+        }
+      ],
+      "notes": "输入框已有内容：好的",
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "append",
+        "textContains": "三点见"
+      }
+    },
+    {
+      "name": "chat-click-send",
+      "task": "点击发送按钮发送消息",
+      "image": "fixtures/chat-window.jpg",
+      "elements": [
+        "#1 row \"产品群\" @185,171",
+        "#2 row \"设计评审\" @185,223",
+        "#3 row \"王敏\" @185,275",
+        "#4 text \"王敏\" @370,110",
+        "#5 text \"下午三点开会吗？\" @500,218",
+        "#6 text \"方案已更新\" @500,278",
+        "#7 textarea \"输入消息\" (focused) @640,658",
+        "#8 button \"附件\" @1020,658",
+        "#9 button \"发送\" @1125,658"
+      ],
+      "history": [
+        {
+          "a": "type \"好的，三点见\"",
+          "r": "ok"
+        }
+      ],
+      "notes": "消息已输入输入框",
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 9
+      }
+    },
+    {
+      "name": "chat-switch-design",
+      "task": "点击侧栏的“设计评审”切换会话",
+      "image": "fixtures/chat-window.jpg",
+      "elements": [
+        "#1 row \"产品群\" @185,171",
+        "#2 row \"设计评审\" @185,223",
+        "#3 row \"王敏\" @185,275",
+        "#4 text \"王敏\" @370,110",
+        "#5 text \"下午三点开会吗？\" @500,218",
+        "#6 text \"方案已更新\" @500,278",
+        "#7 textarea \"输入消息\" (focused) @640,658",
+        "#8 button \"附件\" @1020,658",
+        "#9 button \"发送\" @1125,658"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 2
+      }
+    },
+    {
+      "name": "chat-click-attach",
+      "task": "点击附件按钮添加文件",
+      "image": "fixtures/chat-window.jpg",
+      "elements": [
+        "#1 row \"产品群\" @185,171",
+        "#2 row \"设计评审\" @185,223",
+        "#3 row \"王敏\" @185,275",
+        "#4 text \"王敏\" @370,110",
+        "#5 text \"下午三点开会吗？\" @500,218",
+        "#6 text \"方案已更新\" @500,278",
+        "#7 textarea \"输入消息\" (focused) @640,658",
+        "#8 button \"附件\" @1020,658",
+        "#9 button \"发送\" @1125,658"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "click",
+        "element": 8
+      }
+    },
+    {
+      "name": "chat-say",
+      "task": "用 say 记录“三点开会”",
+      "image": "fixtures/chat-window.jpg",
+      "elements": [
+        "#1 row \"产品群\" @185,171",
+        "#2 row \"设计评审\" @185,223",
+        "#3 row \"王敏\" @185,275",
+        "#4 text \"王敏\" @370,110",
+        "#5 text \"下午三点开会吗？\" @500,218",
+        "#6 text \"方案已更新\" @500,278",
+        "#7 textarea \"输入消息\" (focused) @640,658",
+        "#8 button \"附件\" @1020,658",
+        "#9 button \"发送\" @1125,658"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "say",
+        "textContains": "三点开会"
+      }
+    },
+    {
+      "name": "chat-done",
+      "task": "消息已发送，输出 done 并总结“已通知王敏”",
+      "image": "fixtures/chat-window.jpg",
+      "elements": [
+        "#1 row \"产品群\" @185,171",
+        "#2 row \"设计评审\" @185,223",
+        "#3 row \"王敏\" @185,275",
+        "#4 text \"王敏\" @370,110",
+        "#5 text \"下午三点开会吗？\" @500,218",
+        "#6 text \"方案已更新\" @500,278",
+        "#7 textarea \"输入消息\" (focused) @640,658",
+        "#8 button \"附件\" @1020,658",
+        "#9 button \"发送\" @1125,658"
+      ],
+      "width": 1280,
+      "height": 800,
+      "expect": {
+        "verb": "done",
+        "textContains": "已通知王敏"
+      }
     }
   ]
 }

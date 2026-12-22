@@ -274,7 +274,9 @@ public final class AXElementSource: ElementSource {
         var queue: [(AXNode, String)] = windows.map { ($0, $0.title) }
         if queue.isEmpty { queue.append((root, root.title)) }
 
-        let focusedTitle = root.focusedWindow?.title ?? ""
+        let focusedWindow = root.focusedWindow
+        let focusedTitle = focusedWindow?.title ?? ""
+        let hasFocusedWindow = focusedWindow != nil
         let cacheKey = "\(app.processIdentifier)|\(focusedTitle)"
         if options.noControlsTTLMS > 0, let until = noControlsUntil[cacheKey],
            Date().timeIntervalSince1970 < until
@@ -309,13 +311,33 @@ public final class AXElementSource: ElementSource {
                 }
                 if secure { continue }
 
-                guard let g = node.frame, g.width > 1, g.height > 1,
-                      let min = frame.mapping.toShot(Double(g.minX), Double(g.minY)),
-                      let max = frame.mapping.toShot(Double(g.maxX), Double(g.maxY)),
+                let normalized = ElementRole.normalize(node.role)
+                let terminalText = normalized == "textarea" && windowIndex == 0
+                    && app.bundleIdentifier == "com.apple.Terminal"
+                guard let g = node.frame, g.width > 1, g.height > 1 else { continue }
+                let shotMinX: Double
+                let shotMinY: Double
+                let shotMaxX: Double
+                let shotMaxY: Double
+                if terminalText {
+                    // Terminal's AXTextArea covers the whole scrollback, so its
+                    // frame extends far above the screen once output grows.
+                    // Clip it to the visible display to keep the control usable.
+                    let d = frame.mapping.display
+                    shotMinX = max(Double(g.minX), d.x)
+                    shotMinY = max(Double(g.minY), d.y)
+                    shotMaxX = min(Double(g.maxX), d.x + d.widthPt - 0.5)
+                    shotMaxY = min(Double(g.maxY), d.y + d.heightPt - 0.5)
+                } else {
+                    shotMinX = Double(g.minX)
+                    shotMinY = Double(g.minY)
+                    shotMaxX = Double(g.maxX)
+                    shotMaxY = Double(g.maxY)
+                }
+                guard let min = frame.mapping.toShot(shotMinX, shotMinY),
+                      let max = frame.mapping.toShot(shotMaxX, shotMaxY),
                       max.x > min.x, max.y > min.y
                 else { continue }
-
-                let normalized = ElementRole.normalize(node.role)
                 // Finder icon view exposes a file as AXImage (AXOpen, no AXPress);
                 // without it the file never enters the table.
                 let openable = normalized == "image"
@@ -333,7 +355,10 @@ public final class AXElementSource: ElementSource {
                 let name = [node.title, node.label, node.identifier].first(where: { !$0.isEmpty }) ?? ""
                 let rawValue = secure ? "" : (node.value ?? "")
                 let placeholder = ElementRole.textRoles.contains(normalized) ? node.placeholder : ""
-                let value = String(ElementRole.displayValue(rawValue, placeholder: placeholder).prefix(60))
+                let shown = ElementRole.displayValue(rawValue, placeholder: placeholder)
+                let value = terminalText
+                    ? String(shown.suffix(4000)).trimmingCharacters(in: .whitespacesAndNewlines)
+                    : String(shown.prefix(60))
                 let focused = focusedElement.map { CFEqual($0.element, node.element) } ?? false
                 let element = Element(
                     n: 0,
@@ -354,11 +379,18 @@ public final class AXElementSource: ElementSource {
 
         // Browsers expose tabs, bookmarks and the address bar before the page
         // itself; keeping only the web area leaves the element budget to the
-        // page controls the model actually needs. Pages without a web area
-        // (PDF viewers, native panels) keep the full table.
+        // page controls the model actually needs. Apply that per window:
+        // windows without a web area (native save/print panels, prompts) keep
+        // their full tree, and background browser windows are dropped when the
+        // focused window already produced elements.
         if webOnly {
-            let webFound = found.filter { $0.4 }
-            if !webFound.isEmpty { found = webFound }
+            let webWindows = Set(found.filter { $0.4 }.map { $0.3 })
+            var kept = found.filter { !webWindows.contains($0.3) || $0.4 }
+            if hasFocusedWindow {
+                let focused = kept.filter { $0.3 == 0 }
+                if !focused.isEmpty { kept = focused }
+            }
+            if !kept.isEmpty { found = kept }
         }
 
         found.sort { a, b in

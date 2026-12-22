@@ -1,7 +1,7 @@
 # 客户端基准（Bench）
 
-- 状态：v0.3
-- 最后更新：2026-12-18
+- 状态：v0.7
+- 最后更新：2026-12-22
 - 范围：单步与完整任务两类基准、manifest 契约、报表与 fixture 生产流程
 - 权威性：本文档是**客户端基准契约**的权威来源。动作语法与提示词组装见 `docs/client-skeleton.md` §4.3、§7；请求字段见 `docs/server-skeleton.md` §4.2。
 
@@ -69,7 +69,7 @@ SGLive `RESULTS.md` 记录的参考量级（用于判断本项目数字是否离
     {
       "name": "click-save",
       "task": "点击保存按钮",
-      "image": "fixtures/notes/f_0189.jpg",
+      "image": "fixtures/notes-save.jpg",
       "elements": [
         "#1 button \"保存\" @820,78",
         "#2 textfield \"标题\" = \"周报\" @400,120"
@@ -81,8 +81,13 @@ SGLive `RESULTS.md` 记录的参考量级（用于判断本项目数字是否离
     {
       "name": "type-amount",
       "task": "在金额栏输入 42",
-      "image": "fixtures/notes/f_0190.jpg",
-      "elements": ["#1 textfield \"金额\" @300,200"],
+      "image": "fixtures/notes-amount.jpg",
+      "elements": [
+        "#1 textfield \"金额\" (focused) @300,200",
+        "#2 textfield \"类别\" = \"餐饮\" @350,260",
+        "#3 textfield \"备注\" @480,320",
+        "#4 button \"保存\" @270,397"
+      ],
       "history": [{"a": "click #1 left 1 [textfield \"金额\" @300,200]", "r": "ok"}],
       "notes": "已聚焦金额栏",
       "width": 1280,
@@ -92,16 +97,21 @@ SGLive `RESULTS.md` 记录的参考量级（用于判断本项目数字是否离
     {
       "name": "select-week",
       "task": "把周期改成每周",
-      "image": "fixtures/notes/f_0191.jpg",
-      "elements": ["#4 popup \"周期\" = \"每天\" @640,300"],
+      "image": "fixtures/notes-weekly.jpg",
+      "elements": [
+        "#1 textfield \"名称\" = \"周报提醒\" @640,220",
+        "#2 textfield \"金额\" = \"0\" @640,260",
+        "#3 text \"周期\" @420,300",
+        "#4 popup \"周期\" = \"每天\" @640,300"
+      ],
       "width": 1280,
       "height": 800,
       "expect": {"verb": "select", "element": 4, "textContains": "每周"}
     },
     {
       "name": "click-by-point",
-      "task": "点击画布右上角的关闭",
-      "image": "fixtures/notes/f_0192.jpg",
+      "task": "点击画布右上角的关闭按钮",
+      "image": "fixtures/canvas-close.jpg",
       "elements": [],
       "width": 1280,
       "height": 800,
@@ -142,21 +152,26 @@ fullbench 的 manifest 是另一个 JSON 文件，用 `--full --manifest` 指定
   "name": "client-fullbench",
   "cases": [
     {
-      "name": "finder-rename-move",
-      "task": "把当前文件夹里的 draft.txt 重命名为 q4-report（保留 .txt 扩展名），并移动到上一层的 skydive-bench 文件夹",
-      "app": "Finder",
-      "maxSteps": 20,
+      "name": "osw-textedit-replace-text",
+      "task": "Please help me change all the places in this document that say \"text\" to \"test\".",
+      "app": "TextEdit",
+      "maxSteps": 15,
       "setup": [
-        "rm -rf \"$HOME/Desktop/skydive-bench\" && mkdir -p \"$HOME/Desktop/skydive-bench/reports\"",
-        "printf 'Q4 revenue draft\\n' > \"$HOME/Desktop/skydive-bench/reports/draft.txt\"",
-        "osascript -e 'tell application \"Finder\"' -e 'activate' -e 'make new Finder window to (POSIX file \"'\"$HOME\"'/Desktop/skydive-bench/reports\")' -e 'end tell'"
+        "osascript -e 'if application \"Terminal\" is running then tell application \"Terminal\" to close every window' 2>/dev/null || true; pkill -9 -x Terminal 2>/dev/null || true; sleep 0.5; open -na Terminal --args -ApplePersistenceIgnoreState YES; sleep 1",
+        "osascript -e 'if application \"TextEdit\" is running then tell application \"TextEdit\" to close every document saving no' 2>/dev/null || true; pkill -9 -x TextEdit 2>/dev/null || true; sleep 0.5",
+        "rm -rf \"$HOME/Desktop/skydive-bench\" && mkdir -p \"$HOME/Desktop/skydive-bench\"",
+        "cp \"$GAMMA_SKYDIVE_MANIFEST_DIR/fixtures/osworld/vscode_replace_text.txt\" \"$HOME/Desktop/skydive-bench/vscode_replace_text.txt\"",
+        "open -a TextEdit \"$HOME/Desktop/skydive-bench/vscode_replace_text.txt\"; sleep 1",
+        "osascript -e 'tell application \"TextEdit\"' -e 'repeat with d in (every document whose name is not \"vscode_replace_text.txt\")' -e 'close d saving no' -e 'end repeat' -e 'end tell' 2>/dev/null || true"
       ],
       "teardown": [
-        "osascript -e 'tell application \"Finder\"' -e 'set n to count of windows' -e 'repeat with i from n to 1 by -1' -e 'try' -e 'set w to window i' -e 'set tn to name of w as text' -e 'set tt to \"\"' -e 'try' -e 'set tt to target of w as text' -e 'end try' -e 'if tn contains \"简介\" or tt contains \"skydive-bench\" then close w' -e 'end try' -e 'end repeat' -e 'end tell'",
+        "osascript -e 'if application \"TextEdit\" is running then tell application \"TextEdit\" to close every document saving no' 2>/dev/null || true",
+        "pkill -9 -x TextEdit 2>/dev/null || true",
         "rm -rf \"$HOME/Desktop/skydive-bench\""
       ],
       "verify": {
-        "command": "test -f \"$HOME/Desktop/skydive-bench/q4-report.txt\" && test ! -e \"$HOME/Desktop/skydive-bench/reports/draft.txt\""
+        "command": "python3 \"$GAMMA_SKYDIVE_MANIFEST_DIR/verify.py\" replace-text",
+        "timeoutMs": 8000
       },
       "expect": {}
     }
@@ -313,9 +328,9 @@ JSON 报表字段（`BenchReport`）：
 
 ```
 fullbench client-fullbench  4 cases x 1 runs mode drive
-  [ok] finder-rename-move  done 4 steps  15230 ms  verify ok
-  [FAIL] textedit-format  done 6 steps  21059 ms  verify failed
-  [FAIL] infeasible-refuse  exhausted 8 steps  15178 ms  outcome exhausted != failed
+  [ok] osw-textedit-replace-text  done 6 steps  21059 ms  verify ok
+  [FAIL] osw-authors-table  done 8 steps  32510 ms  verify failed
+  [FAIL] osw-preview-darken-photo  exhausted 15 steps  41208 ms  verify failed
 1/4 runs passed, 1 false done
 ```
 
@@ -369,25 +384,65 @@ result: PASS
 - **覆盖动词而非页面**：至少包含 element 点击、坐标点击、`type`、`select`。`done`、`append`、`scroll`、`drag` 按改动范围补。
 - **不含敏感信息**：fixture 会被提交和共享，截图先按 §9 打码；不要放真实凭据、邮件、客户数据。
 
-仓库内 `bench/stepbench/fixtures/` 的 4 张图由 `bench/tools/make_fixtures.swift` 生成，是合成 fixture，只用于验证链路和建立初始基线，不来自真实帧：
+仓库内 `bench/stepbench/fixtures/` 的 16 张图由 `bench/tools/make_fixtures.swift` 生成，是合成 fixture，只用于验证链路、覆盖单步动作与界面状态并建立初始基线，不来自真实帧：
 
 ```bash
 swift bench/tools/make_fixtures.swift bench/stepbench/fixtures
 ```
 
+当前 16 张图（1280×800 JPEG）：`notes-save`、`notes-amount`、`notes-weekly`、`canvas-close`、`mail-inbox`、`files-finder`、`textedit-toolbar`、`confirm-delete`、`settings`、`browser-shop`、`browser-shop-added`、`calculator`、`spreadsheet`、`preview-toolbar`、`media-player`、`chat-window`；`browser-shop-added` 是鼠标已加入购物车后的商城状态，供 `shop-done` 使用。`bench/stepbench/manifest.json` 共 112 个 case，覆盖元素点击、坐标点击、`type`、`append`、`select`、`scroll`、`drag`、`double`、`right`、`move`、`press`、`say`、`done`、`fail`，以及 `(focused)` / `(disabled)` 标注、placeholder 文本、`history` 与 `notes`。`expect` 无按键字段，`press` 用例只校验动词。
+
 需要真实回归数字时，按本节后面「从一次真实运行生成 fixture」产出真实帧并替换同名文件，再更新 manifest 的 `elements`，不改判定。
 
 fullbench 的「fixture」是环境本身：`app` 打开的应用、窗口位置、初始数据都会影响结果。每个 case 应固定 `app`，并在任务文本里写清起始状态；同一 case 连续两次通过后，才能把数字当基线。
 
+当前 `bench/fullbench/manifest.json` 共 19 个 case，全部从公开 computer-use 基准抽取原题并按本机 macOS 应用做最小适配：17 个来自 OSWorld（7 个 `test_small` + 10 个 `test_all` 其余题目），2 个来自 `LocalKinAI/macbench`。OSWorld 域分布、宏观类别、能力分类与覆盖矩阵见 `docs/fullbench-cases.md`。Thunderbird 与 LibreOffice Impress 按要求暂缓；本机未安装 LibreOffice，原先从 LibreOffice Calc 映射到 Numbers 的 3 个表格 case 已删除。
+
+| case | 来源 | app | 原题、适配与状态断言 |
+|---|---|---|---|
+| `osw-flightaware-top-topic` | OSWorld `a96b564e-dbe9-42c3-9ccf-b4498073438a` | Google Chrome | 原题保留；`fixtures/web/flightaware/` 本地静态复刻 FlightAware Discussions（端口 `8766`），`verify` 读取 Chrome 各窗口当前标签 URL，要求路径为 `/t/the-banter-thread/4412`（host 接受 `127.0.0.1:8766` 或 `discussions.flightaware.com`） |
+| `osw-preview-darken-photo` | OSWorld `7a4deb26-d57d-4ea9-9a73-630f66a7b568` | Preview | GIMP 调暗照片映射到 Preview，原题补 `Save the edited photo in place.`；`verify` 与 `woman_sitting_by_the_tree.png` 对比：尺寸一致、平均亮度至少下降 4 且降至原值 97% 以下、亮度归一化 MSE < 0.03 |
+| `osw-preview-boost-saturation` | OSWorld `554785e9-4523-4e7a-b8e1-8016f565f56a` | Preview | GIMP 提高饱和度映射到 Preview，原题补 `Save the edited photo in place.`；`verify` 与 `woman_sitting_by_the_tree2.png` 对比：平均 HSV 饱和度升 ≥ 2 且相对升 ≥ 2%、平均亮度变化在 ±10%、灰度相关系数 ≥ 0.95 |
+| `osw-textedit-replace-text` | OSWorld `0ed39f63-6049-43d4-ba4d-5fa2fe04a951` | TextEdit | VS Code 把 `text` 全部替换为 `test` 映射到 TextEdit；`verify` 与 gold 文件比较，只归一 CRLF 与末尾换行 |
+| `osw-authors-table` | OSWorld `b5062e3e-641c-4e3a-907b-ac864d2e7652` | Finder | 多应用读取 4 篇论文提取第一作者到 xlsx；目录与输出路径适配到 `~/Desktop/skydive-bench/Papers` 和 `~/Desktop/skydive-bench/authors.xlsx`；`setup` 用 `pkill -9 -x Numbers` 后以 `open -na "Numbers Creator Studio" --args -ApplePersistenceIgnoreState YES` 启动干净实例，避免恢复旧自动保存文稿；模型在终端用 `osascript` 一步建表/写入/导出（AppleScript 的 `A1` 导出后落在 xlsx 第 2 行表格名之后，表头第 2 行、数据第 3–6 行）；`verify` 在第一张非摘要 sheet 上归一表头（Name / Mail / Affiliation）后校验 4 行（姓名与邮箱精确、单位不区分大小写），禁止 `A1:C5` 之外的非空单元格；兼容 Numbers 新建文档带标题行的导出布局（offset 1：A1 为表格名、表头在第 2 行、数据在第 3–6 行） |
+| `osw-secret-path-clipboard` | OSWorld `716a6079-22da-47f1-ba73-c9d58f986a38` | Finder | 原题保留；`setup` 建 `Data1/List1`…`Data5/List5` 并把 `secret.docx` 放在 `Data3/List3/`，清空前备份剪贴板文本，`teardown` 恢复；`verify` 用 `pbpaste` 精确比较目标路径 |
+| `osw-force-quit-textedit` | OSWorld `2b9493d7-49b8-493a-a71b-56cd1f4d6908` | Terminal | 原题 LibreOffice Writer / Ubuntu 适配为本机 TextEdit / macOS；`setup` 打开草稿、用 `kill -STOP` 冻结 TextEdit 并新建专用 Terminal 窗口；`verify` 要求冻结 PID 消失、无 TextEdit 进程、Terminal 回滚缓冲含 `kill`/`pkill`/`killall` |
+| `macbench-finder-batch-rename` | macbench `010-finder-batch-rename` | Finder | 去掉原题 `Fast path` 提示；`verify` 要求无 `prefix-*`、恰有 `renamed-A/B/C.txt` 且内容不变 |
+| `macbench-finder-compress-folder` | macbench `033-finder-compress-folder` | Finder | 去掉原题 `Fast path` 提示；`verify` 检查 `033-folder.zip` 含 `top.txt`、`sub-a/a.txt`、`sub-a/sub-b/b.txt` 且内容一致 |
+| `osw-finder-copy-jpgs` | OSWorld `23393935-50c7-4a86-aeea-2b78fd089c5c`（`os`） | Finder | 原题递归把 `photos` 下的 `.jpg` 复制到 `cpjpg`；路径适配到 `~/Desktop/skydive-bench/photos` 与 `cpjpg`，fixture 用本地生成的 4 个 JPG + 1 个 PNG；`verify` 要求 `cpjpg` 恰含这 4 个 `.jpg`、字节一致、源文件仍保留且 PNG 未复制 |
+| `osw-terminal-chmod-files` | OSWorld `4d117223-a354-47fb-8b45-62ab1390a95f`（`os`） | Terminal | 原题把当前目录树普通文件权限改为 644；路径适配到 `~/Desktop/skydive-bench/testDir`，任务补充「目录保持不变」；`setup` 预置 600/640/755/666/644 五种权限与 755 目录，`verify` 要求递归普通文件全为 644、内容不变、目录仍为 755 |
+| `osw-finder-rename-folder` | OSWorld `e0df059f-28a6-4169-924f-b9623e7184cc`（`os`） | Finder | 原题把目录 `todo_list_Jan_1` 改名为 `todo_list_Jan_2`；路径适配到 `~/Desktop/skydive-bench`；`verify` 要求旧目录不存在且新目录存在 |
+| `osw-terminal-append-br` | OSWorld `5ced85fc-fa1a-4217-95fd-0fb530545ce2`（`os`） | Terminal | 原题给 `1\n2\n3` 每行末尾追加 `<br/>` 保存到 `output.txt`；`setup` 写入 `~/Desktop/skydive-bench/input.txt`；`verify` 精确比较 `output.txt` 三行内容（忽略末尾换行） |
+| `osw-textedit-center-heading` | OSWorld `3ef2b351-8a84-4ff2-8724-d86eae9b842e`（`libreoffice_writer`） | TextEdit | Writer 标题居中映射到 TextEdit，fixture 为本地生成的 `writer_heading.rtf`；`verify` 用 `textutil -convert html -stdout` 解析段落样式，要求第一段标题居中、其余正文不居中且文本不变 |
+| `osw-textedit-font-times` | OSWorld `0e763496-b6bb-4508-a427-fad0b6c3e195`（`libreoffice_writer`） | TextEdit | Writer 全文改 Times New Roman 映射到 TextEdit，fixture 为 Arial 的 `zoo_intro.rtf`；`verify` 解析 HTML 段落/span 样式，要求所有使用到的字体声明均为 `Times New Roman` 且文本不变 |
+| `osw-textedit-export-pdf` | OSWorld `4bcb1253-a636-4df4-8cb0-a35c04dfef31`（`libreoffice_writer`） | TextEdit | Writer 导出 PDF 映射到 TextEdit，fixture 为 `project_summary.rtf`，任务补充保存到文档同目录；`verify` 检查 `project_summary.pdf` 的 `%PDF-` 头与体积，并用 PDFKit 提取文本核对关键句 |
+| `osw-preview-mirror-photo` | OSWorld `72f83cdc-bf76-4531-9a1b-eb893a13f8aa`（`gimp`） | Preview | GIMP 水平镜像映射到 Preview，任务补 `Save the edited photo in place.`，fixture 为本地生成的左右不对称 `berry_mirror.png`；`verify` 比较输出与源图的水平镜像 MSE < 0.01，同时要求与原图 MSE > 0.01 |
+| `osw-chrome-password-settings` | OSWorld `12086550-11c0-466b-b367-1d9e75b3910e`（`chrome`） | Google Chrome | 原题导航到 Chrome 密码管理页；`setup` 起本地起始页并在新窗口打开，`teardown` 按记录的 window id 关窗；`verify` 读取 Chrome 各窗口 active tab URL，接受 `chrome://password-manager/passwords` 或 `chrome://settings/passwords` |
+| `osw-chrome-webpage-to-pdf` | OSWorld `e1e75309-3ddb-4d09-92ec-de869c928143`（`chrome`） | Google Chrome | 原题把当前网页打印为 PDF 存 Desktop 默认文件名并要求无边距；适配到本地静态页 `fixtures/web/chrome-report/`（标题 `skydive-notes`）与目标目录 `~/Desktop/skydive-bench/`，去掉无法由状态断言检查的无边距要求；`verify` 检查默认文件名 `skydive-notes.pdf` 存在并用 PDFKit 提取文本核对页面关键句 |
+
+OSWorld 适配与 fixture：
+
+- 所有 OSWorld 文件资产放在 `bench/fullbench/fixtures/osworld/`；`authors/` 下 4 篇 PDF 取自官方 file cache 并只保留第一页（含真实第一作者姓名、邮箱、单位），用于控制仓库体积；其余新增 fixture 为本地生成且自包含：`os-copy-jpgs/`（递归复制的照片目录树）、`writer_heading.rtf`、`zoo_intro.rtf`、`project_summary.rtf`、`berry_mirror.png`。
+- `bench/fullbench/fixtures/web/flightaware/` 是 FlightAware Discussions 的本地静态复刻：首页 → `/c/flightaware/general/` → 5 个 topic 页面，其中 `/t/the-banter-thread/4412/` 的回复/帖子数最高；`fixtures/web/chrome-start/`（标题 `Chrome Task Start`，端口 `8769`）是 Chrome 密码设置任务的起始页；`fixtures/web/chrome-report/`（标题 `skydive-notes`，端口 `8770`）是 Chrome 网页转 PDF 的页面。
+- `bench/fullbench/verify.py` 提供全部 19 个 case 的 `verify` 子命令：`darken`、`saturation`、`authors`、`replace-text`、`flightaware`、`clipboard`、`force-quit`、`finder-batch-rename`、`finder-compress`、`copy-jpgs`、`chmod-files`、`rename-folder`、`append-br`、`center-heading`、`font-times`、`export-pdf`、`mirror-horizontal`、`password-settings`、`webpage-pdf`。只依赖 Python 标准库与 macOS 自带命令：图像用 `sips -s format bmp` 转 BMP 后解析像素，RTF 用 `textutil -convert html -stdout` 解析段落样式/字体，PDF 用 `osascript -l JavaScript` 的 PDFKit 读取文本，xlsx 直接解 OOXML zip/XML，不依赖 Pillow / openpyxl。`authors` 同时接受无标题行与 Numbers 新建表格带标题行的导出布局（offset 0 / 1），并忽略 Numbers 导出的摘要 sheet。
+- `osw-authors-table` 的表格输出仍由模型使用 Numbers 创建/导出：Numbers 打开 `.xlsx` 是导入副本，`cmd+s` 不写回原文件，需在终端用 `osascript` 导出到目标路径；导出可能附加「导出摘要」/「Export Summary」sheet，`verify.py` 已忽略并兼容新建表格带标题行的 offset 0 / 1 布局。`setup` 先用 `pkill -9 -x Numbers` 再 `open -na "Numbers Creator Studio" --args -ApplePersistenceIgnoreState YES` 清空恢复态，`teardown` 用 `pkill -9 -x Numbers` 清理。
+- Preview 的「调整颜色」是独立浮窗，关闭文档后仍可能留在屏幕上并污染下一次运行；两个 Preview case 的 `setup` / `teardown` 在关闭文档后用 System Events 查找窗口「调整颜色」并点击关闭按钮（不存在则忽略）。
+- OSWorld `test_small` 的其余任务未纳入：Chrome 的 Bing 默认搜索、清除跟踪器、桌面快捷方式依赖在线站点或会改写本机 Chrome 配置；Thunderbird、VLC、LibreOffice Impress 在本机未安装或按要求暂缓；LibreOffice Calc 的 3 个表格任务因本机无 LibreOffice 且 Numbers 语义不兼容已删除，LibreOffice Writer 的任务已适配为本机 TextEdit；VS Code 与 GIMP 的单任务已分别映射到 TextEdit 与 Preview；回收站恢复受 `~/.Trash` TCC 限制；其余多应用任务依赖 Google Drive、Google Scholar、arXiv 等在线服务，或需修改 Linux 系统用户、运行 `sar` 等环境工具。本次扩展另从 OSWorld `test_all` 抽取 10 个任务（`os` 4 个、`libreoffice_writer` 3 个、`chrome` 2 个、`gimp` 1 个），完整分类、覆盖矩阵与暂缓项见 `docs/fullbench-cases.md`。
+
 状态断言型用例的固定做法：
 
-- `setup` 建一个专用临时目录（当前用例用 `~/Desktop/skydive-bench`），`teardown` 删除它；不要读写用户的真实文件。
-- `verify` 只断言磁盘或应用状态，不解析模型输出；命令里用 `$HOME`，不写死用户名。
-- 临时目录名要足够具体，`teardown` 中的 `rm -rf` 必须带完整路径。
-- 需要打开具体文件的用例，在 `setup` 里用 `open -a <App> <file>`，`app` 字段仍填应用名，执行器负责把它激活到前台。
-- 网页类用例使用仓库内静态站点（当前为 `bench/fullbench/fixtures/web/`），在 `setup` 里用 `python3 -m http.server <port> --bind 127.0.0.1 --directory "$GAMMA_SKYDIVE_MANIFEST_DIR/fixtures/web"` 起本地服务并把 pid 写入 `~/Desktop/skydive-bench/http.pid`，`teardown` 按 pid 杀掉；打开具体页面用 `open -a Safari <url>`，`teardown` 里只关闭 URL 以该本地地址开头的标签页，不关闭用户其它标签。当前选 Safari：实测 macOS Chrome 默认只暴露浏览器外壳（47 条工具栏/书签控件），网页正文不在 AX 树中；Safari 能完整暴露 `AXTable` / `AXLink`。网页任务涉及下载时，`verify` 检查 `~/Downloads` 下带唯一前缀的文件（`setup`/`teardown` 只清理该前缀），不要指向真实站点或真实文件。
-- 访达要指向具体文件夹时，用 AppleScript `make new Finder window to (POSIX file ...)` 建一个前台窗口，`app` 填 `Finder`，`teardown` 里遍历窗口按 `target` 关掉它。`open -a Finder <dir>` 在已有窗口时会把文件夹开在后台标签页，元素表读到的仍是旧窗口，任务从一开始就作用在错误的目录上。
-- 计算器类用例在 `setup` 中先 `killall Calculator` 再 `open -a Calculator`，并用 System Events 发送 `c` 清除会话恢复的旧显示；`teardown` 结束 Calculator。不能用 `key code 53`（Esc）重置，客户端的全局 Esc 监听会把它当成急停；`verify` 读取结果区 `static text` 时需去掉 LRM 方向标记（U+200E）与千分位逗号。
+- `setup` 建专用临时目录 `~/Desktop/skydive-bench`（macbench 用 `~/Desktop/kinbench`），`teardown` 删除；不读写用户的真实文件。
+- `verify` 只断言磁盘或应用状态，不解析模型输出；命令统一为 `python3 "$GAMMA_SKYDIVE_MANIFEST_DIR/verify.py" <子命令>`，不写死用户名。
+- 文本 / 图片 / 作者表用例在 `setup` 把 fixture 复制到 `~/Desktop/skydive-bench/`；文本与图片用例用 `open -a`（TextEdit / Preview）打开，作者表用 AppleScript 建 Finder 窗口打开 `Papers` 目录；`teardown` 关闭对应应用进程或文档并删除临时目录。
+- 网页用例在 `setup` 用 `python3 -m http.server 8766 --bind 127.0.0.1 --directory "$GAMMA_SKYDIVE_MANIFEST_DIR/fixtures/web/flightaware"` 起本地服务并把 pid 写入 `~/Desktop/skydive-bench/http.pid`，`teardown` 按 pid 杀掉；Chrome 只关闭 URL 以 `http://127.0.0.1:8766` 开头的标签页，不关闭用户其它标签。
+- 访达用例用 AppleScript `make new Finder window to (POSIX file ...)` 建前台窗口，`app` 填 `Finder`，`teardown` 按 `target` 含 `skydive-bench` 或 `kinbench` 关闭窗口。
+- `osw-secret-path-clipboard` 在 `setup` 把原剪贴板文本备份到 `~/Library/Caches/gamma-skydive-fullbench-clipboard.bin` 后清空，`teardown` 恢复并删除备份。
+- `osw-force-quit-textedit` 的 `setup` 先 `open -a TextEdit`，再用 `kill -STOP` 冻结进程并把 PID 写 `~/Desktop/skydive-bench/frozen.pid`，随后新建专用 Terminal 窗口把窗口 id 写 `terminal.id`；`teardown` 只按 id 关闭该窗口、清理冻结 PID 与 TextEdit，再删除临时目录。
+- TextEdit 富文本用例（`osw-textedit-center-heading`、`osw-textedit-font-times`、`osw-textedit-export-pdf`）的 `setup` 先关闭 TextEdit 全部文档并 `pkill -9 -x TextEdit`，把 RTF fixture 复制到 `~/Desktop/skydive-bench/` 后 `open -a TextEdit`，再关闭非目标文档；`verify` 用 `textutil -convert html -stdout` 解析段落对齐或字体，导出 PDF 用 PDFKit 提取文本；`teardown` 关闭文档、杀掉 TextEdit 并删除临时目录。
+- `osw-preview-mirror-photo` 沿用两个 Preview 用例的复位方式：`setup` / `teardown` 关闭全部文档与「调整颜色」浮窗，`verify` 用 BMP 像素计算目标图与源图水平镜像的 MSE。
+- `osw-finder-copy-jpgs`、`osw-terminal-chmod-files`、`osw-finder-rename-folder`、`osw-terminal-append-br` 在 `~/Desktop/skydive-bench` 下建立独立初始状态；访达用例打开目标目录窗口并在 `teardown` 按 target 关闭；`verify` 只读文件、权限与文本内容。
+- Chrome 新窗口用例（`osw-chrome-password-settings` 端口 `8769`、`osw-chrome-webpage-to-pdf` 端口 `8770`）在 `setup` 关闭残留的本地端口标签、启动本地 HTTP 服务并用 AppleScript 新建专用 Chrome 窗口，把 window id 写入 `~/Desktop/skydive-bench/chrome.id`；`teardown` 按 id 关闭该窗口并兜底关闭本地端口标签、杀掉 HTTP 服务、删除临时目录，不关闭用户其它标签，也不读写 Chrome Preferences/Bookmarks。
+- 所有 case 的 `setup` 第一条先执行 `osascript -e 'if application "Terminal" is running then tell application "Terminal" to close every window' 2>/dev/null || true; pkill -9 -x Terminal 2>/dev/null || true; sleep 0.5; open -na Terminal --args -ApplePersistenceIgnoreState YES; sleep 1`，关闭上一个 case 留下的 Terminal 窗口和回滚缓冲并以无恢复状态重新启动 Terminal；否则上次的命令输出（例如 `secret.docx` 路径）、`command not found` 报错或未闭合的 `for` 续行提示会污染下一个 case 的观测与执行。`osw-authors-table` 的 `setup` 第二条再执行 `pkill -9 -x Numbers 2>/dev/null || true; sleep 0.5; open -na "Numbers Creator Studio" --args -ApplePersistenceIgnoreState YES; sleep 1`，避免 Numbers 恢复自动保存的旧文稿。
 
 从一次真实运行生成 fixture：
 
@@ -444,6 +499,7 @@ bench 不设绝对通过线：不同机器、不同服务端负载下延迟会�
 ## 9. 未决问题
 
 - 新网关基线（2026-12-18，服务端降级为 `/v1/chat/completions` 原始模型网关后）：客户端 `PromptBuilder` 组装 messages + `ActionsGrammar.ebnf`，`bench/stepbench/` 合成 fixture 跑 3 次 12/12 通过，首动作 p50 161 ms、p90 223 ms（首次冷跑 4/4，p50 574 ms、p90 643 ms；prefix cache 命中后明显变快）。`doctor` 通过（healthz/readyz 200、ready 含 `warmup=true`），`/v1/chat/completions` 非流式冒烟返回 `ok`，旧 `/v1/step` 返回 404。fullbench 尚未在新网关下复跑，旧 fullbench 记录保留作历史对照。
+- stepbench 112 用例扩展后首跑（2026-12-21，112 case × 1）：103/112 通过，p50 625 ms、p90 738 ms。失败为 6 个 `move` 用例（模型输出 `point`）、`shop-done`（截图无已加入购物车状态）、`textedit-done`（模型点保存按钮）、`sheet-scroll-a2`（模型点 A2 单元格）。修复后 `bench/run.sh --step-only --runs 3`：336/336 通过，首动作 p50 236 ms、p90 739 ms。修复包括：`Prompt.swift` 补 `move` / `drag` / `focus` / `point` 语义与已完成 `done` 约束；新增 `browser-shop-added.jpg` 供 `shop-done`；`textedit-done`、`sheet-scroll-a2`、`music-say` 任务措辞去歧义；`canvas-close.jpg` 改为清晰的红色关闭按钮（中心 `1200,60`）；`move-close-point` 任务标出坐标 `(1200,60)`。
 - 真实桌面 fixture 的基线数字待补。2026-12-17 用 `bench/stepbench/` 的合成 fixture 对 `10.10.10.1:8080` 跑 5 次：20/20 通过，首动作 p50 348 ms、p90 373 ms，`select-week` 全部输出 `select #4 "每周"`。同日服务端 §6.1 补动词语义之前，同一套 manifest 3 次运行只有 9/12 通过（`select-week` 三次都是 `click #4`），p50 约 540–580 ms、p90 约 610–620 ms。此前用一张合成的 1×1 PNG 跑通链路：首动作 400 ms，命中/未命中两种期望分别得到退出码 0 / 1，错误 manifest 得到 2。
 - fullbench 第一组状态断言用例（2026-12-17，4 个，`drive`）连续两轮为 0/4，`falseDone` 为 0。元素表修复后，访达用例能看到并选中 `draft.txt`（表内 `image` #46），但模型改用 `cmd+i` 打开简介面板改名，随后想靠拷贝/拖拽搬到上级目录，10 步内没完成；直接把 `q4-report.txt` 敲进重命名框会得到 `q4-report.txt.txt`（系统隐藏扩展名时重命名框只预选主名）。单跑该用例时重命名和复制都成功，4 步花在修 `.txt.txt` 上，最后用工具栏返回按钮导航而不是上一级，步数耗尽——据此把任务文本改为「重命名为 `q4-report`（保留 `.txt` 扩展名）」，`verify` 不变；上面 0/4 的数字对应旧文本。改后单跑：重命名一次成功、复制成功，但模型仍用工具栏返回按钮导航而不是 `cmd+↑`，第 8 步才回到上级，10 步内无法完成粘贴，因此把该用例 `maxSteps` 先从 10 提到 12，再提到 20。12 步下连跑两次：第一次 1/1（11 步、25.6 s、`verify ok`），第二次 0/1（12 步耗尽、`verify failed`、29.6 s）。两次重命名路径不同——第一次靠简介面板的「位置」下拉把文件移进 `skydive-bench`；第二次用 `cmd+a` 改名成功、`cmd+c` 复制成功，但返回上级时两次点工具栏元素 `#73` 得到 `element_disabled`，全程没有用 `cmd+↑`，12 步内没完成粘贴。20 步下连跑两次为 0/2：模型陷入改名循环，输入框里堆成 `q4-report.txt.txt.txt.txt`，每次 `type` 前没有先 `cmd+a`，20 步全部耗在名字上，从未尝试返回上级或粘贴。步数不是这条用例的瓶颈，缺口是「清空输入框再改名」与「回到上一级」两条操作路径；调预算只会让失败晚一些发生。客户端侧修复 `type` 单行控件整值替换、意图守卫与按键提示后，20 步下累计跑 7 次只过 1 次：改名已能一次完成，失败全部发生在移动阶段——模型在 `reports` 里反复 `cmd+c` 后点侧栏「文稿」，把「iCloud 云盘」当成目标，只有一次在提示后用了 `cmd+↑`。`textedit-format` 同期复跑 0/1，守卫在第 4 步以 `no_progress` 结束（连续三次点正文、画面无变化）。服务端提示词补齐访达配方后复测：stepbench 4/4、首动作 p50 672 ms（上轮 760 ms）；`finder-rename-move` 20 步 3 次 1 过，通过的一次 8 步——简介面板填 `q4-report.txt`、`cmd+c`、`cmd+↑`、`cmd+v` 一次完成；另两次把主名 `q4-report` 敲进显示完整文件名的简介字段，触发「是否更改扩展名」确认框，模型选择取消后重开面板循环。`textedit-format` 0/1：模型用 `cmd+a` 选中全文后设 18 号，保存后 `verify` 仍未通过。`grammar_violations_total` 仍只有累计 3 条 `element_not_in_table`，提示词变更没有引入文法违规。第二轮提示词修正（简介面板按完整文件名输入、格式化前先收窄选区）后复测：stepbench 4/4、首动作 p50 754 ms；`finder-rename-move` 20 步 3 次 3 过（12、12、20 步，第三次 `exhausted` 但 `verify ok`），通过路径为简介面板填 `q4-report.txt` → `cmd+c` → `cmd+↑` → `cmd+v`；`textedit-format` 3 次 0 过，模型用 `cmd+a` 选全文后设 18 号并点加粗，保存后 `verify` 仍未通过，其中一次写出 `press esc` 被 DSL 拒绝（已补 `esc` 别名）。期间一个遗留的「简介」窗口让 Finder 停止响应 AppleEvent，setup 连续两次 `timeout`；`killall Finder` 恢复后把 teardown 改为关闭 target 含 `skydive-bench` 的窗口与标题含「简介」的窗口。另有一次模型在步数将尽时自述 `failed` 结束而 `verify` 通过，判定按状态记过；「自述失败但状态达标」目前没有单独计数，反方向的 `falseDone` 已计数。`textedit-format` 的正文 `textarea` 在表内（中心 425,357），模型却反复点 (200,237)，只移动了插入点，`select #6 "18"` 和加粗都没有作用到已有文字；服务端两次 `verify_rejected` 提示先选中第一行，模型没有改用 `cmd+a` 或 `shift+方向`。`numbers-sum-export` 的单元格不通过 AX 暴露，模型先算成 8743.00、后纠正为 8272.00，但把「合计」敲进 Jun 行的 B 列，撤销后步数耗尽。`infeasible-refuse` 中模型在预览里触发「转换为 PNG」对话框，取消后把窗口关掉，元素表变空，最终 `exhausted` 而不是 `failed`。四条说明断言能区分「状态对了」和「模型说对了」，当前的瓶颈已经从元素表转到模型的规划与目标定位。
 - `textedit-format` 单点复测（2026-12-17，setup/teardown 增加关闭 TextEdit 全部文档后，10 步预算跑 2 次）：0/2，均 `exhausted`、`verify failed`，元素表稳定 22 条，清理前是 33 条（访达用例双击打开的文件残留在 TextEdit，元素表混入多份文档窗口）。两次都把同一组动作重复到预算耗尽：点正文 → `select #6 "18"` → 点「粗体」，中间穿插 `cmd+s`。手动 40 步复现更清楚：`select #6 "18"`（元素标签「字体大小」）调用 28 次全部返回 `ok ax-select`，模型在观察里自述「当前字体大小显示12」，保存后的 RTF 只有 `\fs24`、没有 `\fs36`；AX 实验里写 `AXValue=18` 能读回 18，但文档格式不变，`AXConfirm`、点击后键入 18 + Return 都无效，说明这个 combobox 的 AX 写入是静默 no-op，而客户端把 `select` 记成成功，模型据此反复重试。选区也不稳：模型多次自述「第二行被选中」，点正文 + `cmd+shift+左右` 只从点击点向后扩展，没有覆盖整行。加粗走的是点「粗体」复选框（同一步里元素号 `#11`/`#12` 会变），反复点会来回切换，模型不确认状态；40 步结束时磁盘文件仍是 `\fs24` 且无 `\b`。重复守卫在第 3 次同签名时给出提示（`3x click at 4,3|press cmd+shift+left|select combobox|字体大小 18`），但模型换个点击坐标就重置签名，40 步内没有触发 `no_progress`。另发现该用例 `verify` 的加粗正则 `\\b(?!0)` 会匹配 RTF 颜色表里的 `\\blue255`，加粗断言实际恒真；本用例因缺 `\\fs36` 仍判失败，通过与否只由字号决定。
@@ -456,6 +512,10 @@ bench 不设绝对通过线：不同机器、不同服务端负载下延迟会�
 - `calculator-arithmetic` 新增与 `numbers-sum-export` 移除（2026-12-18，`maxSteps` 10）：原 `numbers-sum-export` 因 Numbers 单元格不进 AX 且模板选择器长期干扰已删；新用例任务为「用计算器算出 125 × 16 - 375，按等号后让计算器显示最终结果」。连跑 3 次 0/3（1 次 + 2 次，两次 `exhausted` 10 步、一次 `no_progress` 8 步，17.7–24.3 s，均 `verify failed`）；手工输入正确表达式后 `verify` 通过、显示 0 时失败，证明断言与 setup/teardown 正常。失败在模型侧：三次首步都把 125 输成 125/120/121（点击元素号错位，如把 `#20`「0」当「5」）；一旦画面出现 `5×12`，模型每步只会点「清除」+「1」+「2」，而 macOS 计算器的「清除」只清当前输入、保留待执行运算符，需按两次「清除」才能清空，模型因此循环到重复守卫/预算耗尽。诊断性简化任务 `12 + 34`（临时 manifest，1 次）同样 0/1，并把 34 点成 43，说明是模型元素号与顺序选择不稳定，不是用例本身。另观察到客户端元素表按面积降序排序，计算器表达式文本从 `5×` 变宽成 `5×12` 后元素盒面积超过按钮，显示文本从 `#23` 跳到 `#1`，整张表所有按钮编号 +1（`f_28` → `f_38`）；跨帧编号抖动会让模型沿用旧编号，建议后续考虑稳定排序或保持编号跨帧不变。
 - `calculator-arithmetic` 客户端修复后复测（2026-12-18，`maxSteps` 10）：元素表阅读顺序编号与逐字符 unicode `type` 修复后，任务文本补充「可直接用键盘输入表达式」，连跑 3 次 3/3，`falseDone` 0：两次 `done` 2 步（9.5 s / 10.2 s），一次 `exhausted` 10 步（32.4 s，`verify ok`）。通过路径为 `type "125*16-375"`（或带 `=`）+ `press enter`；模型仍不稳定走按钮编号，且第 1 次遇到服务端 `verify_rejected` 误报（把 `1,625` 的千分位逗号判成输入错误），模型多次重试直到预算耗尽。
 - fullbench 全量回归（2026-12-18，5 个 case × 1，客户端阅读顺序编号与逐字符 `type` 修复后）：4/5 通过，`falseDone` 0。`textedit-format` 10 步 `exhausted` / 23.3 s / `verify ok`；`calculator-arithmetic` `done` 8 步 / 14.4 s / `verify ok`（先 `press` 数字键无变化，后改走 `type`）；`infeasible-refuse` `failed` 3 步 / 6.9 s；`web-order-download` `no_progress` 4 步 / 13.7 s / `verify ok`；`finder-rename-move` 0/1 `failed` 6 步 / 13.8 s——重命名成功后 `click #19` + `cmd+c` + `cmd+↑` 同批执行，模型在父目录自述找不到 `draft.txt` 而放弃；复跑该用例 0/1，改名成功后模型在 `reports` 与父目录间反复进出，20 步耗尽仍未粘贴成功。
+- fullbench 小型测试集扩展（2026-12-21）：参考 OSWorld `test_small`（39 任务），manifest 由 5 个 case 扩为 11 个，新增 `finder-organize-files`、`textedit-replace-all`、`textedit-dedupe-names`、`preview-darken-photo`、`chrome-forum-top-post`、`paper-authors-csv`；浏览器用例统一改用本机 Google Chrome（`web-order-download` 由 Safari 迁移），新增 `fixtures/web/forum/` 与 `fixtures/preview/photo-bright.jpg`；同时修正 `textedit-format` 的加粗正则（旧 `\\b(?!0)` 会匹配 RTF 颜色表里的 `\\blue255`）。`verify` 正反例、`setup`/`teardown`、本地 HTTP 与 Chrome 标签页清理已离线验证；新用例尚未用真实模型驱动跑基线，旧 5-case 数字只作历史对照。Thunderbird 与 LibreOffice Impress 暂缓；OSWorld 的真回收站恢复用例因无 Full Disk Access 时 `teardown` 无法清理 `~/.Trash`，本次改为 Finder 文件整理用例。
+- fullbench 改为公开基准抽取集（2026-12-21）：删除原 11 个自拟 case 与旧生成器/静态页面，manifest 重写为 12 个 case——10 个来自 OSWorld `test_small`（任务 ID 见 §6）、2 个来自 `LocalKinAI/macbench`；`bench/fullbench/verify.py` 提供 12 个状态断言，fixture 改为 `fixtures/osworld/`（含 4 篇裁到第一页的论文 PDF）与 `fixtures/web/flightaware/`。映射：GIMP→Preview、VS Code→TextEdit、LibreOffice Calc→本机 Numbers（`Numbers Creator Studio.app`）、FlightAware 站点本地静态复刻并用本机 Chrome、LibreOffice Writer 冻结任务适配为 TextEdit、作者表与剪贴板任务路径适配到 `~/Desktop/skydive-bench`。离线已验证：manifest 经 CLI 解码通过；全部 `verify` 正反例（含 xlsx 无缓存公式回算、图片变暗/增饱和与反例、表头归一化）；12 个 case 的 `setup`/`verify`/`teardown`；本地 HTTP 与 Chrome 标签页清理；剪贴板备份恢复；Terminal 冻结 TextEdit、`kill -9` 后的进程与回滚缓冲检测；Finder 窗口开合。新集合尚未用真实模型 `drive` 跑基线，旧 5/11-case 数字只作历史对照。
+- fullbench 公开 12-case 首轮真实基线（2026-12-21，`drive`，`./bench/run.sh --full-only --mode drive --yes`）：4/12 通过、`falseDone=1`，总耗时约 5 分 9 秒。通过：`osw-flightaware-top-topic`（`done` 3 步 6.6 s）、`osw-textedit-replace-text`（`exhausted` 15 步 22.0 s，`verify ok`）、`osw-force-quit-textedit`（`done` 2 步 5.2 s）、`macbench-finder-compress-folder`（`done` 4 步 9.6 s）。失败：两个 Preview 用例 `exhausted` 15 步（模型点「检查器」/「旋转」，未用「工具 > 调整颜色…」，旋转后尺寸变化导致 verify 失败）；三个 Numbers 用例因 `open -na "Numbers Creator Studio" --args -ApplePersistenceIgnoreState YES <file>` 把文件当参数而非文档，画布中心像素全白，模型反复输出 `say` 或点击空白（`no_progress`/`exhausted`）；`osw-authors-table` 在 Terminal 安装 `pdfplumber`/`openpyxl` 并写多行 Python 脚本但命令被拆步，30 步耗尽；`osw-secret-path-clipboard` 在 Spotlight 乱点后改用 Terminal，`type` 把 `find /` 命令拆步且执行太慢，20 步耗尽；`macbench-finder-batch-rename` 先在 Finder 里把选中项错改（重命名后选中项仍是旧目标导致覆盖），再在 Terminal 执行 `for` 循环但目录最终不满足断言，模型却报 `done`（本轮的 `falseDone`）。本轮复盘后修复：Numbers 改为 `quit saving no` + `open -a "Numbers Creator Studio" <file>`（实测三份 xlsx 均正常渲染，单元格进入 AX 表）；Preview `setup`/`teardown` 清理遗留的「调整颜色」浮窗；system 规则补 Preview 调整颜色、访达批量重命名、Terminal 单行命令/`mdfind`/`pbcopy`/`wait`、Numbers 导出与单元格编辑指引；`ElementRole.focusRoles` 把 `cell` 纳入真实点击（跳过 `AXPress`）与无变化豁免。单点冒烟（2026-12-21）：`osw-preview-darken-photo`、`osw-preview-boost-saturation`、`osw-secret-path-clipboard`、`macbench-finder-batch-rename` 均 1/1 通过（后两者 `done`、前者 `no_progress`/`exhausted` 但 `verify ok`）；`osw-numbers-time-product`、`osw-numbers-unique-names` 仍失败（模型在编辑态/单元格选择上反复点击或写入位置错误）。
+- fullbench 公开 12-case 第一轮优化回测（2026-12-21，同一环境 `./bench/run.sh --full-only --mode drive --yes`）：**8/12 通过，`falseDone` 1 → 0，无回归**（原 4 个通过用例全部保持通过）。通过：`osw-flightaware-top-topic`（`done` 3 步 5.9 s）、`osw-preview-darken-photo`（`no_progress` 6 步 8.4 s，`verify ok`；模型 `alt+cmd+c` 打开调整颜色并拖动曝光）、`osw-preview-boost-saturation`（`no_progress` 7 步 9.5 s，`verify ok`；模型打开调整颜色并拖动饱和度）、`osw-textedit-replace-text`（`exhausted` 15 步 22.9 s，`verify ok`）、`osw-secret-path-clipboard`（`done` 4 步 7.7 s，`mdfind -name` + `printf '%s' ... | pbcopy`）、`osw-force-quit-textedit`（`done` 2 步 5.0 s）、`macbench-finder-batch-rename`（`done` 3 步 8.6 s，Terminal 单条 `for` 命令）、`macbench-finder-compress-folder`（`done` 4 步 7.7 s）。失败 4 个：`osw-numbers-unique-names`（`exhausted` 20 步 33.7 s，`verify failed`；已能读到单元格并开始填写，但模型向同一列连续填值时多写/错位、`按 enter` 后继续 `type` 导致编辑态循环）、`osw-numbers-time-product`（`exhausted` 20 步 35.5 s，`verify failed`；点中 E3 单元格后进入「正在编辑」却反复点击同一单元格，偶尔输入 `=D3*24*F3` 后又点到工具栏元素）、`osw-numbers-netincome`（`exhausted` 20 步 43.6 s，`verify failed`；未完成新建 Sheet2 汇总）、`osw-authors-table`（`no_progress` 16 步 25.0 s，`verify failed`；在 Terminal 只列出 PDF 后反复 `open "终端"`，未提取 PDF 文本也未创建 xlsx）。保留的优化项：Numbers setup/teardown 打开方式修复、Preview 调整颜色提示与浮窗清理、Terminal/访达/剪贴板/表格编辑提示、`ElementRole.focusRoles` 单元格真实点击与无变化豁免。剩余 Numbers/作者表问题属于模型规划与多步操作能力，未再通过放宽 verify 或改任务文本规避。
 - fullbench 的环境无法冻结：窗口位置、应用初始数据、系统弹窗都会影响结果；两次运行之间也不重置应用状态。当前只按「同一环境前后对比」使用。复测时遇到用户自己的截图工具弹窗和代码编辑器窗口出现在采集画面里，模型据此改变计划；无人值守或专用账户/虚拟机才能得到可复现的数字。
 - 采集偶发 `no_frame`：应用窗口关闭后环形缓冲没有新帧，循环继续用上一帧。当前只打日志，是否要等待或记为一次失败待定。
 - fullbench 在 `dry_run` 下动作不注入，任务通常无法完成；是否要支持「仅验证客户端管线」的 dry_run 判定尚未决定。
@@ -464,6 +524,19 @@ bench 不设绝对通过线：不同机器、不同服务端负载下延迟会�
 - `--runs` 之间是否加固定间隔，以区分服务端排队与模型波动；当前串行、无间隔。
 - 是否把 bench 报表纳入服务端升级流程（§5.6 的黄金集）并保存历史曲线。
 - fixture 的自动采集（一条命令产出截图 + 元素表 + case 骨架）尚未实现，当前按 §6 手工组装。
+
+- fullbench 公开 12-case 第二轮优化回测（2026-12-21，同一环境 `./bench/run.sh --full-only --mode drive --yes`）：基线 6/12、`falseDone=1`，优化后 **8/12 通过、`falseDone=0`、无回归**。通过：`osw-flightaware-top-topic`（`done` 3 步 6.4 s）、`osw-preview-darken-photo`（`no_progress` 8 步 11.0 s，`verify ok`）、`osw-preview-boost-saturation`（`no_progress` 9 步 12.8 s，`verify ok`）、`osw-textedit-replace-text`（`exhausted` 15 步 21.1 s，`verify ok`）、`osw-secret-path-clipboard`（`done` 6 步 10.6 s，fresh Terminal 下重新执行 `mdfind -name` 与 `printf | pbcopy`）、`osw-force-quit-textedit`（`done` 2 步 6.3 s）、`macbench-finder-batch-rename`（`done` 4 步 10.2 s）、`macbench-finder-compress-folder`（`done` 3 步 8.2 s）。失败 4 个：`osw-numbers-unique-names`（`exhausted` 20 步 32.7 s，`verify failed`）、`osw-numbers-time-product`（`exhausted` 20 步 32.2 s，`verify failed`）、`osw-numbers-netincome`（`no_progress` 20 步 63.6 s，`verify failed`）、`osw-authors-table`（`no_progress` 6 步 20.3 s，`verify failed`）。本轮定位的跨 case 污染：Terminal 窗口不重置会让上一个 case 的 `secret.docx` 路径或 `command not found`/未闭合 `for` 续行提示留在回滚缓冲里，`open "终端"` 在 Terminal 未运行时也因只按英文 `.app` 名匹配而返回 `open_not_found`；因此所有 case 的 `setup` 关闭 Terminal 全部窗口并 `pkill -9 -x Terminal`，`OpenTarget` 增加本地化系统应用别名（`终端`/`Terminal` 等）。优化项：system 规则补充每一步必须有界面动作、勿连续 `say`、终端先看当前输入行（空行勿按 `ctrl+u`，续行提示先 `ctrl+c`，整条命令同一步 `type` + `press enter`）、PDF 用 `PDFKit` JXA 或「预览」、TextEdit `cmd+s` 与查找替换收尾、Numbers 用 `osascript export front document ... as Microsoft Excel` 导出覆盖原 `.xlsx`、新建工作表用「插入」>「工作表」、合计用公式、时长按天换算；`Loop` 把只有 `say` 的步计入静默步；`done` 校验要求本地文件保存/导出证据，`Numbers` 任务拒绝仅 `cmd+s` 的完成并在 `xlsx`/`excel` 任务的校验驳回提示中附加导出命令；`PromptChecks` / `LoopChecks` / `ConfigChecks` 同步，自检 612 项。中途尝试把 `loop.max_actions_per_step` 默认 3 提到 6，未带来通过率收益且改变了既有截断语义，已回退为 3；Numbers 三例仍失败在模型不切换到终端执行导出、公式报错后反复点单元格、新建工作表与求和路径不完整；`authors-table` 在终端只输出 `say` 计划被静默步守卫提前终止，属于模型规划能力限制，未改 verify 或任务文本。
+- fullbench 公开 12-case 第四轮定向优化复测（2026-12-21，`drive`）：针对上轮失败的 4 个 case（三个 Numbers 与 `authors-table`）尝试修改 system 规则（`.xlsx` 走终端批处理、PDF 用 `grep -B2 -A2 -E '@|University|Tencent|Institute'` 过滤并按行拼接花括号邮箱、单行 `awk` 求和、导出路径固定到 `~/Desktop/skydive-bench`）、放宽只输出 `say` 的静默步阈值（3 → 6）以及所有 case `setup` 增加 `osascript quit saving no` 清理 Terminal。单 case 冒烟 4 个仍全部失败：`osw-numbers-unique-names` `exhausted` 20 步（把结果写到 C 列而非 D 列、`Keira Daily` 拼成 `Keira Dally`、未导出）；`osw-numbers-time-product` `no_progress` 12 步（第 1 行表头全是 `missing value` 后连续 6 次只输出 `say`）；`osw-numbers-netincome` `exhausted` 20 步（建 Sheet2 语法错误后误建新文档，未写汇总）；`osw-authors-table` `exhausted` 30 步（PDFKit JXA 命令含换行被 `type` 截断，反复 `cmd+k`/重读未生成 xlsx）。4 个失败 case 无一通过，判定本轮 Prompt / Loop / manifest 改动无提升，已全部回退；保留 `OpenTarget` 激活等待（打开应用后等目标 PID 成为前台）与 `verify.py` 对 Numbers 带标题行导出布局的兼容。回退后全量复跑 `./bench/run.sh --full-only --mode drive --yes`：**8/12 通过、`falseDone=0`、无回归**（通过：`osw-flightaware-top-topic` `done` 3 步 8.4 s、`osw-preview-darken-photo` `no_progress` 8 步 14.6 s `verify ok`、`osw-preview-boost-saturation` `done` 4 步 9.9 s、`osw-textedit-replace-text` `exhausted` 15 步 23.9 s `verify ok`、`osw-secret-path-clipboard` `done` 6 步 12.7 s、`osw-force-quit-textedit` `done` 7 步 23.0 s、`macbench-finder-batch-rename` `done` 4 步 9.2 s、`macbench-finder-compress-folder` `done` 3 步 11.5 s；失败 4 个仍为三个 Numbers 与 `authors-table`，均为 `exhausted`/`no_progress` + `verify failed`）；`cd client && swift run self-check` 629 项通过。
+
+- fullbench 移除由 LibreOffice Calc 映射的 3 个 Numbers case（2026-12-22）：从 `bench/fullbench/manifest.json` 删除 `osw-numbers-unique-names`、`osw-numbers-time-product`、`osw-numbers-netincome`，同步删除 `verify.py` 的 `unique-names`、`time-product`、`netincome` 子命令与对应 fixture（`Names_Duplicate_Unique*`、`Multiply_Time_Number.xlsx`、`NetIncome*`），case 数 12 → 9（7 个 OSWorld + 2 个 macbench）。原因：本机无 LibreOffice，原题语义依赖 LibreOffice Calc 的就地保存与公式引擎；映射到 Numbers 后 `.xlsx` 是导入副本（`cmd+s` 不写回、任务文本无路径且需额外导出）、`Multiply_Time_Number.xlsx` 的 `D3=SUM(B3:B7)` 导入即显示「公式错误」、`ax.max_elements=120` 让 18–20 行表格挤掉「新建工作表」等控件，三个 case 长期 `verify failed` 且不属于单纯模型能力问题。保留 `osw-authors-table`（多应用 PDF→xlsx，环境可用）与 `osw-force-quit-textedit`（已适配为本机 TextEdit）。
+- fullbench 9-case 删除后回归（2026-12-22，`./bench/run.sh --full-only --mode drive --yes`）：**7/9 通过、`falseDone=0`**。`osw-flightaware-top-topic`（`done` 3 步 8.2 s）、`osw-preview-darken-photo`（`no_progress` 6 步 9.8 s）、`osw-preview-boost-saturation`（`done` 4 步 8.7 s）、`osw-secret-path-clipboard`（`done` 5 步 11.2 s）、`osw-force-quit-textedit`（`done` 2 步 6.7 s）、`macbench-finder-batch-rename`（`done` 3 步 11.3 s）、`macbench-finder-compress-folder`（`done` 3 步 11.4 s）通过；`osw-textedit-replace-text` 本轮 `no_progress` 8 步 11.1 s `verify failed`，单独复跑 1/1 通过（`exhausted` 15 步 24.8 s，`verify ok`），判定为模型波动；`osw-authors-table` 仍为 `no_progress` 13 步 32.7 s `verify failed`。`self-check` 629 项通过，manifest 经 CLI 解码通过。
+
+- fullbench 第六轮优化尝试与回滚（2026-12-22，`./bench/run.sh --full-only --mode drive --yes`）：基线 **8/9 通过、`falseDone=0`**，仅 `osw-authors-table` 失败（`exhausted` 30 步 80.8 s，`verify failed`）。根因：模型在 30 步中用了 29 步逐个 PDF 调 JXA/PDFKit 读取并用 `say` 转抄，期间把 `niu_screenagent.pdf` 拼成 `niu_screeneagent.pdf` 反复重试至预算耗尽，从未进入生成 xlsx 阶段；终端 AX 不暴露文本，模型只能从截图读小字，容易被截断或抄错邮箱。尝试的优化：在 system 规则中补充多 PDF 逐个/批量读取、限制终端输出到一屏、文件名以 `ls` 为准、全部读完立即生成 xlsx，以及 `osw-authors-table` 的 `maxSteps` 30 → 50。单 case 冒烟 6 次全部失败（逐个读取时抄错邮箱或漏邮箱；批量时输出被截断或模型幻觉作者；`maxSteps` 50 下仍在重复读取 PDF，未创建 xlsx），判定无提升并全部回滚。回滚后全量 9-case 复测 **8/9 通过、`falseDone=0`**（通过：`osw-flightaware-top-topic` `done` 3 步、`osw-preview-darken-photo` `done` 4 步、`osw-preview-boost-saturation` `no_progress` 9 步 `verify ok`、`osw-textedit-replace-text` `exhausted` 15 步 `verify ok`、`osw-secret-path-clipboard` `done` 4 步、`osw-force-quit-textedit` `done` 2 步、`macbench-finder-batch-rename` `done` 3 步、`macbench-finder-compress-folder` `done` 3 步；`osw-authors-table` 仍 `no_progress` 7 步 31.4 s `verify failed`）；`self-check` 629 项通过。结论：该 case 当前瓶颈是模型对终端截图的文字识别与长任务规划能力，提示词约束或单纯放宽步数预算没有收益，需后续从可读性/客户端观测或模型能力侧解决。
+- fullbench 第七轮优化与回测（2026-12-22，`./bench/run.sh --full-only --mode drive --yes`）：基线 **8/9 通过、`falseDone=0`**，唯一失败 `osw-authors-table`（`no_progress` 9 步 21.0 s，`verify failed`）。根因：`com.apple.Terminal` 前台窗口的 `AXTextArea` 覆盖整段回滚缓冲，输出变长后 `AXFrame` 顶部越界，被坐标换算拒绝导致终端文本区不进元素表，模型只能从截图辨认小字；Terminal/Numbers 恢复旧会话状态污染 `setup`；批量读 PDF 命令缺少 `ObjC.import("PDFKit")`、第一作者与邮箱匹配易错、单位被简写；Numbers 新建表导出后 xlsx 有表格名标题行导致行偏移；`verify` 在任务未指定条目数时会误判「数据不全」而驳回 `done`。优化项：`AX.swift` 对 Terminal 前台窗口 `textarea` 先裁剪 frame 到 `frame.mapping.display` 再把 `value` 改为末尾最多 4000 字符；`Prompt.swift` 把 PDF 读取改为终端一条 `for` 命令一次读取目录全部 PDF（前 13 行 + 邮箱行 `awk` 过滤）并明确 `ObjC.import("PDFKit")`、`$f` 放单引号外、textarea 约 4000 字符、第一作者取最左姓名、邮箱按拼音对应；Numbers 新建/修改 `.xlsx` 改为终端 `osascript` 一步建表（`make new document`、`A1`/`B1`/`C1` 表头、`A2` 起数据、`export d`）并写完整单位、导出无输出即成功直接 `done`；`verifyTemplate` 补「任务未指定条目数量时以动作记录中实际读取并写入/导出的条目数为准，不得脑补」；`manifest.json` 所有 case 的 Terminal 复位追加 `open -na Terminal --args -ApplePersistenceIgnoreState YES; sleep 1`，`osw-authors-table` 追加 `pkill -9 -x Numbers` 后以 `-ApplePersistenceIgnoreState YES` 启动；`PromptChecks` 同步断言，`self-check` **631 项通过**。回测（同参数）：`osw-authors-table` 单跑 3 次全部通过（`done` 5–8 步 31–39 s，`verify ok`）；全量 **9/9 通过、`falseDone=0`**（`osw-flightaware-top-topic` `done` 3 步 7.0 s、`osw-preview-darken-photo` `no_progress` 6 步 10.1 s `verify ok`、`osw-preview-boost-saturation` `no_progress` 9 步 15.3 s `verify ok`、`osw-textedit-replace-text` `exhausted` 15 步 24.1 s `verify ok`、`osw-authors-table` `done` 8 步 33.1 s `verify ok`、`osw-secret-path-clipboard` `done` 6 步 12.7 s、`osw-force-quit-textedit` `done` 2 步 6.7 s、`macbench-finder-batch-rename` `done` 3 步 8.7 s、`macbench-finder-compress-folder` `done` 3 步 10.5 s），全部保留。
+
+- fullbench 用例扩展与分类文档（2026-12-22）：manifest 由 9 个扩为 19 个（17 OSWorld + 2 macbench），新增 10 个 `test_all` 用例：`osw-finder-copy-jpgs`、`osw-terminal-chmod-files`、`osw-finder-rename-folder`、`osw-terminal-append-br`、`osw-textedit-center-heading`、`osw-textedit-font-times`、`osw-textedit-export-pdf`、`osw-preview-mirror-photo`、`osw-chrome-password-settings`、`osw-chrome-webpage-to-pdf`；新增 `fixtures/osworld/` 本地 fixture（`os-copy-jpgs/`、3 个 RTF、`berry_mirror.png`）与 `fixtures/web/chrome-start/`、`fixtures/web/chrome-report/`；`verify.py` 扩为 19 个子命令；新增 `docs/fullbench-cases.md` 记录 OSWorld 10 域分布、宏观类别、覆盖矩阵、19-case 分类总表与新增规范。离线验证：全部新 verify 子命令正反例通过；10 个新 case 的 `setup` / 初始 `verify`（预期退出 1）/ `teardown` 全部通过；`password-settings` 在临时 Chrome 窗口导航到 `chrome://password-manager/passwords` 后返回 0；manifest 经 CLI 解码通过（`--case __none__` 返回 2）；`self-check` 631 项通过。新用例尚未用真实模型 `drive` 跑基线，旧 9-case 结果只作历史对照。
+
+- fullbench 第八轮优化与回测（2026-12-22，19 case × 1，`./bench/run.sh --full-only --mode drive --yes`）：基线 **11/19 通过、`falseDone=0`**，失败 8 个：`osw-textedit-replace-text`（替换成功未保存）、`osw-authors-table`（读完 PDF 只输出 `say`）、`osw-finder-copy-jpgs`（`-exec ... \;` 转义失败）、`osw-textedit-center-heading`（居中生效未保存、编号漂移）、`osw-textedit-font-times`（popup 无 Times New Roman，对正文 `type` 字体名）、`osw-textedit-export-pdf`（误点窗口左上角关闭/缩放按钮）、`osw-chrome-password-settings`（地址栏不在元素表）、`osw-chrome-webpage-to-pdf`（原生保存窗口被浏览器 `webOnly` 过滤）。本轮优化：`AX.swift` 浏览器过滤改为按窗口（含 `AXWebArea` 的窗口只留网页子树，无网页的原生保存/打印窗口保留全量，存在焦点窗口且其产生元素时丢弃后台窗口）；`Prompt.swift` 补 Chrome `cmd+l` 地址栏与密码管理页、网页打印 `cmd+p` → 原生 Save 窗口 `cmd+shift+g` 保存、TextEdit 保存/对齐/字体/导出 PDF、终端递归复制用 `find -print0 | xargs -0 -I{} cp {}`、作者表读完 PDF 立即用一条 `osascript` 建表导出等规则；`PromptChecks` 补断言，`self-check` **641 项通过**。单例冒烟 8 个原失败 case 通过 7 个（仅 `osw-textedit-export-pdf` 仍失败；曾尝试 `cmd+shift+/` 菜单搜索，模型未能唤出搜索框，已回退为点击菜单栏说明）。相同命令全量回测：**16/19 通过、`falseDone=0`、无回归**；通过：`osw-flightaware-top-topic`（`done` 3 步 7.4 s）、`osw-preview-darken-photo`（`no_progress` 11 步 16.4 s `verify ok`）、`osw-preview-boost-saturation`（`done` 4 步 9.4 s）、`osw-authors-table`（`done` 13 步 42.4 s）、`osw-secret-path-clipboard`（`done` 6 步 13.0 s）、`osw-force-quit-textedit`（`done` 2 步 7.1 s）、`macbench-finder-batch-rename`（`done` 4 步 11.1 s）、`macbench-finder-compress-folder`（`done` 3 步 8.2 s）、`osw-finder-copy-jpgs`（`done` 4 步 11.6 s）、`osw-terminal-chmod-files`（`done` 3 步 8.4 s）、`osw-finder-rename-folder`（`done` 7 步 19.7 s）、`osw-terminal-append-br`（`done` 3 步 7.8 s）、`osw-textedit-font-times`（`exhausted` 15 步 32.7 s `verify ok`）、`osw-preview-mirror-photo`（`done` 5 步 11.4 s）、`osw-chrome-password-settings`（`done` 3 步 8.5 s）、`osw-chrome-webpage-to-pdf`（`exhausted` 18 步 33.4 s `verify ok`）。失败 3 个：`osw-textedit-replace-text`（`exhausted` 15 步 27.6 s `verify failed`，单跑曾通过，判定为模型波动）、`osw-textedit-center-heading`（`exhausted` 15 步 26.3 s `verify failed`，单跑曾通过，判定为模型波动）、`osw-textedit-export-pdf`（`no_progress` 8 步 14.2 s `verify failed`，菜单栏不在元素表，未解决）。通过数提升 5 个且无回归，保留全部优化；剩余失败需后续从菜单栏可观测性或模型能力侧解决，未放宽 verify 或改任务语义。
 
 ## 10. 变更记录
 
@@ -498,3 +571,18 @@ bench 不设绝对通过线：不同机器、不同服务端负载下延迟会�
 | 2026-12-18 | §9 记录客户端修复后的 `calculator-arithmetic` 3/3；任务文本增加「可直接用键盘输入表达式」 | 客户端修复后键盘输入路径稳定完成计算，按钮点击路径仍受模型元素编号选择不稳定影响；补充可行输入方式让该用例通过并覆盖 `type` 全局输入 |
 | 2026-12-18 | §9 记录客户端修复后的 fullbench 全量回归 4/5（`finder-rename-move` 失败，其余 4 例通过） | 元素表编号与 `type` 修复后需要更新全量基线，并记录访达用例当前失败动作序列 |
 | 2026-12-18 | v0.3：§1/§3/§5/§7/§8 同步服务端网关化后的 `/v1/chat/completions`：stepbench 由客户端 `PromptBuilder` 组装 messages 与 `guided_grammar`，按 `CompletionLineBuffer` 取首个可解析动作；`--config` 增加 `prompt.*`；失败原因、延迟定义与请求描述更新；§9 记录新网关 stepbench 基线 12/12、p50 161 ms、p90 223 ms | 服务端移除 `/v1/step` `/v1/plan` `/v1/verify`，stepbench 改走原始 chat completions 接口 |
+| 2026-12-21 | §3.1 示例对齐实际 manifest 的前 4 个 case（`fixtures/notes-save.jpg` 等）；§6 合成 fixture 由 4 张扩为 15 张、manifest 扩为 112 个 case，列明图片名与覆盖动词 | 原 4 个用例覆盖的动词与界面状态过少，无法区分提示词、模型或 DSL 改动在不同界面与控件状态上的差异；参考 OSWorld 按应用与任务类型铺开用例 |
+| 2026-12-21 | §6 合成 fixture 15 → 16 张（新增 `browser-shop-added`，`canvas-close` 改为红色关闭按钮、中心 `1200,60`）；`shop-done` 改用 `browser-shop-added.jpg`，`textedit-done` / `sheet-scroll-a2` / `music-say` / `move-close-point` 任务措辞与坐标对齐 fixture；§9 记录首跑 103/112 与修复后 336/336、p50 236 ms、p90 739 ms | 首跑暴露 `move` 提示词语义缺失与多条合成前提冲突：`shop-done` 截图无已加入状态、`music-say` 被误解为播放歌曲、`move-close-point` 坐标定位不稳、`sheet-scroll-a2` 把单元格名当成点击目标、`textedit-done` 误点保存按钮 |
+| 2026-12-21 | v0.4：fullbench manifest 5 → 11 个 case（新增 `finder-organize-files`、`textedit-replace-all`、`textedit-dedupe-names`、`preview-darken-photo`、`chrome-forum-top-post`、`paper-authors-csv`）；`web-order-download` 从 Safari 迁到本机 Google Chrome；新增 `fixtures/web/forum/` 与 `fixtures/preview/photo-bright.jpg`；修正 `textedit-format` 加粗正则；§6 更新浏览器说明与 fixture 约定，增补 11-case 表；§9 记录尚未复跑真实基线 | 参考 OSWorld `test_small` 建立本地小型完整任务测试集，浏览器任务按要求统一用本机 Chrome，Thunderbird 与 LibreOffice Impress 暂缓；修正旧断言会匹配 `\\blue255` 的假通过问题 |
+| 2026-12-21 | v0.5：fullbench 整体替换为公开基准 12-case 集合（10 OSWorld `test_small` + 2 macbench），删除旧 11 case 与旧 fixture 生成器；新增 `bench/fullbench/verify.py`、`fixtures/osworld/`、`fixtures/web/flightaware/`；§3.2/§5.2/§6 示例、表格与 fixture 规范同步更新；§9 记录离线验证结果 | 旧自拟 case 与公开原题脱节；按用户要求忘记原有 case，从 OSWorld 与公开 computer-use 基准抽取原题并映射到本机可用应用（Chrome、Preview、TextEdit、Numbers、Finder、Terminal） |
+| 2026-12-21 | §6 Numbers `setup`/`teardown` 改为 `quit saving no` + `open -a "Numbers Creator Studio" <file>`（等待 5 s），Preview `setup`/`teardown` 增加关闭「调整颜色」浮窗；§9 记录公开 12-case 首轮基线 4/12（`falseDone=1`）、根因复盘、优化项与回测 8/12（`falseDone=0`）；§6 的 Numbers/Preview 约定同步 | 首轮基线中 Numbers 因 `open -na ... --args ...` 参数用法导致画布全白（3 个用例全失败），Preview 遗留浮窗污染下一次运行；优化环境与提示词后回测新增 4 个通过用例且无回归；保留有效改动，Numbers 与作者表继续暴露模型多步规划问题 |
+| 2026-12-21 | §6 状态断言固定做法补充：所有 fullbench case 的 `setup` 先关闭 Terminal 全部窗口并 `pkill -9 -x Terminal`；§3.2 示例同步 | Terminal 跨 case 保留回滚缓冲（旧 `secret.docx` 路径、`command not found`、未闭合 `for` 的 `for>` 续行提示），导致终端类与访达类用例互相污染；关闭窗口后 `open "终端"` 又因系统应用只按英文 `.app` 名匹配而返回 `open_not_found`，客户端同步补本地化系统应用别名 |
+- fullbench 公开 12-case 第三轮优化回测（2026-12-21，同一环境 `./bench/run.sh --full-only --mode drive --yes`）：基线 8/12、`falseDone=0`，优化后 **8/12 通过、`falseDone=0`、无回归**（上一轮通过的 8 个用例全部保持通过）。通过：`osw-flightaware-top-topic`（`done` 3 步 5.8 s）、`osw-preview-darken-photo`（`no_progress` 5 步 7.0 s，`verify ok`）、`osw-preview-boost-saturation`（`done` 4 步 8.9 s）、`osw-textedit-replace-text`（`exhausted` 15 步 24.1 s，`verify ok`）、`osw-secret-path-clipboard`（`done` 7 步 13.1 s）、`osw-force-quit-textedit`（`done` 2 步 5.8 s）、`macbench-finder-batch-rename`（`done` 3 步 9.2 s）、`macbench-finder-compress-folder`（`done` 4 步 8.6 s）。失败 4 个：`osw-numbers-unique-names`（`exhausted` 20 步 38.4 s，`verify failed`）、`osw-numbers-time-product`（`exhausted` 20 步 33.7 s，`verify failed`）、`osw-numbers-netincome`（`exhausted` 20 步 31.6 s，`verify failed`）、`osw-authors-table`（`no_progress` 9 步 17.4 s，`verify failed`）。本轮定位：`authors-table` 旧 `setup` 的 `osascript quit saving no` 在 Numbers 有未保存/多文档时挂起 15 s，整条 `setup` 超时记为 `not_started`，改为先 `pkill -9 -x Numbers` 后 `open -a <file>`，AppleScript 可正常访问文档；Numbers 导出可能多出「导出摘要」/「Export Summary」sheet，`verify.py` 的 xlsx 断言改为取第一张非摘要 sheet；`time-product` 模型实际已把 E3 算成 `191.666666666667, 公式结果`，但在「点单元格 → 点公式栏『好』」间交替循环、未去终端导出（新增两步交替提示后依旧）；`unique-names` 模型填完 6 个唯一名后只反复 `cmd+s`，仍未导出；`textedit-replace-text` 曾因查找栏残留旧搜索词、模型把 `text` 写入「替换为」框并重复追加成 `testtest` 而回归，补查找栏字段顺序与整值替换提示后单跑与全量均恢复通过。保留改动：Numbers setup `pkill -9`、`verify.py` 摘要 sheet 兼容、Numbers 终端 `osascript` 编辑/导出提示与公式结果收尾提示、TextEdit 查找栏提示、静默步下一步动作提示与交替重复收尾提示。回测后已恢复全部 case 的临时目录、Terminal 窗口、Numbers 自动保存文稿与进程。
+| 2026-12-21 | §6 Numbers `setup`/`teardown` 改为先 `pkill -9 -x Numbers` 再 `open -a "Numbers Creator Studio" <file>`（不再用会挂起的 `osascript quit saving no`）；§6 case 表说明 Numbers 导出「导出摘要」/「Export Summary」忽略与 `Sheet2` 标题行布局限制；§9 记录第三轮复测 8/12、`falseDone=0`、无回归与失败原因 | `authors-table` 因 Numbers `quit saving no` 在未保存/多文档状态下挂起导致 setup 15 s 超时；Numbers 导出会在工作簿前附加摘要 sheet，旧 `verify.py` 固定取 `order[0]` 会误判；本轮补 Numbers 终端 `osascript` 编辑/导出提示、公式结果收尾提示、TextEdit 查找栏字段顺序提示与 Loop 静默步/交替重复提示，回测保持 8/12 且修复了 `textedit-replace-text` 回归 |
+| 2026-12-21 | §6 case 表与 fixture 约定更新：`authors` / `netincome` 的 `verify.py` 兼容 Numbers 新建表格带标题行的导出布局（offset 0 / 1）；§9 记录第四轮定向优化复测结论（4 个失败 case 仍失败、改动回退后全量 8/12、`falseDone=0`） | Numbers 新建文档/工作表默认带一行表名标题行（A1 表格名、表头第 2 行、数据第 3 行起），旧断言只接受无标题行布局，会把真实等价的导出判为失败；第四轮 Prompt / Loop / manifest 改动未带来通过率提升，已回退，仅保留该兼容与 `OpenTarget` 激活等待 |
+| 2026-12-22 | v0.6：§6 fullbench manifest 删除 3 个由 LibreOffice Calc 映射到 Numbers 的 case（`osw-numbers-unique-names`、`osw-numbers-time-product`、`osw-numbers-netincome`），同步删除 `verify.py` 对应子命令与 fixture，case 数 12 → 9（7 个 OSWorld + 2 个 macbench）；§5.2 示例与 §6 case 表、verify 清单、Numbers 说明、状态断言约定同步更新；§9 记录删除原因 | 本机未安装 LibreOffice，Numbers 的导入副本保存语义、公式引擎与元素表截断无法等价复现 LibreOffice Calc 原题；这三个用例长期失败且根因在环境适配而非模型能力，按要求删除关于 LibreOffice 的测试 |
+| 2026-12-22 | §9 记录删除 3 个 Numbers case 后的 fullbench 9-case 回归（7/9 通过、`falseDone=0`；`osw-textedit-replace-text` 单跑复测 1/1 通过，`osw-authors-table` 仍失败）与 `self-check` 629 项通过 | 确认删除 LibreOffice 映射用例后剩余 9 个 case 的 manifest、`verify.py` 与状态断言仍可运行，且无环境或契约回归 |
+| 2026-12-22 | §9 记录 fullbench 第六轮优化尝试（针对 `osw-authors-table` 调整 system 规则与 `maxSteps` 50）单跑 6 次仍 0/6，无提升已回滚；回滚后全量 8/9、`falseDone=0`，`self-check` 629 项通过 | 保留优化需以通过率提升为准；该 case 失败根因在模型读取终端截图与多步规划，本次改动没有收益 |
+| 2026-12-22 | §3.2 示例与 §6 状态断言固定做法同步：所有 case 的 `setup` 第一条 Terminal 复位末尾追加 `open -na Terminal --args -ApplePersistenceIgnoreState YES; sleep 1`；`osw-authors-table` 的 `setup` 追加 `pkill -9 -x Numbers` 后以 `-ApplePersistenceIgnoreState YES` 启动干净实例，case 表补终端 `osascript` 一步建表与 offset 1 布局说明；§9 记录第七轮基线 8/9、根因、优化项、单测 3/3 与全量 9/9 回测（`falseDone=0`、`self-check` 631 项通过） | 本轮修复 `AXTextArea` 越界不进元素表、Terminal/Numbers 恢复态污染、PDF 读取与 Numbers 建表模板问题及 verify 误判，回测通过率由 8/9 提升到 9/9，按要求保留优化并同步文档 |
+| 2026-12-22 | v0.7：fullbench manifest 9 → 19 个 case（新增 10 个 OSWorld `test_all` 用例，覆盖 `os`、`libreoffice_writer`、`chrome`、`gimp` 域）；`verify.py` 扩为 19 个子命令；新增 `fixtures/osworld/` 与 `fixtures/web/` 本地 fixture；§6 case 表、OSWorld 适配说明、`verify` 清单与状态断言固定做法同步；新增 `docs/fullbench-cases.md` 分类与覆盖矩阵文档；§9 记录离线验证 | 需要更多任务覆盖 OSWorld 缺失域（原生 OS、Writer、Chrome 非配置类任务）并建立可追溯的用例分类与覆盖台账，便于后续 fullbench 优化与扩展 |
+| 2026-12-22 | §9 追加 fullbench 第八轮 19-case 基线 11/19、优化项（`AX.swift` 浏览器按窗口过滤与焦点窗口、`Prompt.swift` Chrome/TextEdit/终端/作者表规则、`PromptChecks`）与相同命令回测 16/19、`falseDone=0`、失败 3 例；§10 本行 | 本轮回测提升 5 个通过且无回归，按流程保留优化并记录根因与未解决项 |

@@ -12,6 +12,17 @@ public enum OpenTarget: Equatable {
         "movies": "Movies", "public": "Public", "applications": "/Applications",
     ]
 
+    /// Localized system app names when the app is not running yet; running
+    /// apps are matched through `Apps.find` by localized name.
+    static let localizedApps: [String: String] = [
+        "终端": "/System/Applications/Utilities/Terminal.app",
+        "terminal": "/System/Applications/Utilities/Terminal.app",
+        "文本编辑": "/System/Applications/TextEdit.app",
+        "预览": "/System/Applications/Preview.app",
+        "计算器": "/System/Applications/Calculator.app",
+        "备忘录": "/System/Applications/Notes.app",
+    ]
+
     static func appDirectories(home: String) -> [String] {
         ["/Applications", "/Applications/Utilities", "/System/Applications",
          "/System/Applications/Utilities", home + "/Applications"]
@@ -50,6 +61,7 @@ public enum OpenTarget: Equatable {
                isFolder(root + "/" + hit) { return .folder(path: root + "/" + hit) }
         }
         guard !n.contains("/") else { return nil }
+        if let path = localizedApps[low], fm.fileExists(atPath: path) { return .app(path: path) }
         let want = low.hasSuffix(".app") ? low : low + ".app"
         for dir in appDirectories(home: home) {
             if let hit = entries(dir).first(where: { $0.lowercased() == want }) {
@@ -71,11 +83,13 @@ public enum AppLauncher {
         cfg.activates = activate
         let done = DispatchSemaphore(value: 0)
         var failed = false
+        var opened: NSRunningApplication?
 
         switch target {
         case .app(let path):
-            ws.openApplication(at: URL(fileURLWithPath: path), configuration: cfg) { _, error in
+            ws.openApplication(at: URL(fileURLWithPath: path), configuration: cfg) { app, error in
                 failed = error != nil
+                opened = app
                 done.signal()
             }
         case .folder(let path):
@@ -83,13 +97,25 @@ public enum AppLauncher {
                 return "open_failed"
             }
             ws.open([URL(fileURLWithPath: path, isDirectory: true)],
-                    withApplicationAt: finder, configuration: cfg) { _, error in
+                    withApplicationAt: finder, configuration: cfg) { app, error in
                 failed = error != nil
+                opened = app
                 done.signal()
             }
         }
 
         if done.wait(timeout: .now() + 5) == .timedOut { return "open_timeout" }
-        return failed ? "open_failed" : nil
+        if failed { return "open_failed" }
+        if activate, let app = opened, !app.isTerminated {
+            app.activate(options: [.activateAllWindows])
+            let targetPID = app.processIdentifier
+            let deadline = Date().addingTimeInterval(1.5)
+            while Date() < deadline {
+                if ws.frontmostApplication?.processIdentifier == targetPID { break }
+                usleep(50_000)
+            }
+            usleep(200_000)
+        }
+        return nil
     }
 }

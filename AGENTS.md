@@ -11,6 +11,7 @@
 | `docs/client-skeleton.md` | 客户端架构、模块、内部接口、动作 DSL、安全门、日志与恢复 | 客户端本地契约 |
 | `docs/server-skeleton.md` | 服务端 API、SSE 事件、模型服务、提示词装配、容量与部署 | 跨端 API 契约 |
 | `docs/bench.md` | stepbench（单步）与 fullbench（完整任务）的 manifest、期望、报表与结论契约 | 客户端基准契约 |
+| `docs/fullbench-cases.md` | fullbench 用例分类、来源映射、OSWorld 域覆盖矩阵与新增用例规范 | 客户端完整任务用例分类 |
 
 ## 目录
 
@@ -21,6 +22,7 @@ gamma-skydive/
     client-skeleton.md
     server-skeleton.md
     bench.md
+    fullbench-cases.md
   client/                    # macOS 客户端（Swift Package，macOS 13+）
     Package.swift
     Sources/GammaSkydiveCore/        # 纯逻辑：配置、DSL、事件规划、安全门、循环、日志
@@ -32,7 +34,7 @@ gamma-skydive/
   bench/                     # 客户端基准：stepbench（单步）+ fullbench（完整任务）
     run.sh                   # 跑两类套件并输出统一结论
     stepbench/               # manifest.json + fixtures/
-    fullbench/               # manifest.json
+    fullbench/               # manifest.json + verify.py + fixtures/
     tools/make_fixtures.swift
   server/        # 尚未创建
 ```
@@ -86,6 +88,7 @@ gamma-skydive/
 | 客户端配置键 | `docs/client-skeleton.md` | §10 |
 | 客户端包结构、命令行入口、自检 | `docs/client-skeleton.md` | §3 |
 | 离线/完整任务基准 manifest、期望、评分、报表与结论 | `docs/bench.md` | §3、§4、§5 |
+| fullbench 用例分类、来源映射、OSWorld 域覆盖矩阵 | `docs/fullbench-cases.md` | §2、§3、§7 |
 | API 路径、请求/响应字段、SSE 事件、错误码 | `docs/server-skeleton.md`（权威） | §4 |
 | 模型服务、引擎参数、采样、prefix cache | `docs/server-skeleton.md` | §5 |
 | 提示词结构、token 预算 | `docs/server-skeleton.md` | §6 |
@@ -106,6 +109,22 @@ gamma-skydive/
 - 凭记忆重写文档、删除既有章节、改写术语。
 - 在文档中保留与实现不符的示例、字段或默认值。
 - 新增文档而不更新 §3 映射表与 §目录。
+
+## 基准回归流程（强制执行）
+
+当用户要求「完成一次 fullbench」或「完成一次 stepbench」时，按以下流程执行一轮，不得跳步：
+
+1. **基线**：先确认工作区状态，不覆盖已有未提交改动；对可能修改的文件做快照（如 `/tmp/<round>_baseline`）。
+   - stepbench：`./bench/run.sh --step-only`（或 `./bench/run.sh --step-only --runs N`）。
+   - fullbench：`./bench/run.sh --full-only --mode drive --yes`。
+   - 记录通过数、`falseDone`、每个 case 的 outcome/步数/耗时/`verify` 结果。
+2. **分析**：结合日志、`~/.gamma-skydive/sessions/<session>/steps.jsonl` 与 `frames/*.elements.txt` 定位失败发生在 setup/verify、客户端/提示词、模型规划还是环境适配；先给出优化方案再改代码。
+3. **优化**：优先修环境适配、客户端提示词/循环/manifest 配置；不放宽 `verify`、不改任务语义、不把模型能力问题伪装成测试问题。补必要自检并按「文档同步约束」同步文档。
+4. **自检**：`cd client && swift run self-check` 必须通过。
+5. **回测**：用与基线相同的命令和参数重跑同一套件，对比通过数、`falseDone`、步数、耗时。
+   - 通过数提升，或通过数相同但 `falseDone` 下降，视为有提升，保留优化并在 `docs/bench.md` §9/§10 记录。
+   - 没有提升：回滚本次全部优化改动，重新跑一次套件确认回到基线，并记录回滚结论。
+6. **收尾**：清理临时目录（如 `~/Desktop/skydive-bench`）、`__pycache__` 和测试留下的应用进程，最终回复说明基线、改动、回测对比、保留或回滚结论及未验证项。
 
 ## 文档写作约定
 

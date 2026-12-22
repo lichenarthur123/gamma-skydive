@@ -1,0 +1,1 @@
+Trip notes: keep the jpg files only.
