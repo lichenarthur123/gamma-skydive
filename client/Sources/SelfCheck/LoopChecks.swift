@@ -185,7 +185,7 @@ func doneGuardChecks() {
         ("任务未完成，还需要继续", "未完成"),
         ("测试未通过", "未通过"),
         ("游戏失败", "失败"),
-        ("结果：落水过多", "落水过多"),
+        ("最终得分为 0", "得分为 0"),
         ("请求超时", "超时"),
         ("未达标", "未达标"),
         ("目标未达成", "目标未达成"),
@@ -229,6 +229,8 @@ func doneGuardChecks() {
         check.expectNil(DoneGuard.negativeConclusion(in: text),
                         "done guard positive: \(text)")
     }
+    check.expectNil(DoneGuard.negativeConclusion(in: "结果：落水过多"),
+                    "done guard ignores case-specific wording")
     check.expectNil(DoneGuard.negativeConclusion(in: nil), "done guard nil")
     check.expectNil(DoneGuard.negativeConclusion(in: ""), "done guard empty")
     check.expectNil(DoneGuard.negativeConclusion(in: "   "), "done guard blank")
