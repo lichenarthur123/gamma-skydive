@@ -37,6 +37,7 @@ func configChecks() {
     check.expectEqual(c.prompt.maxElements, 120, "prompt max_elements")
     check.expectEqual(c.prompt.historyLimit, 8, "prompt history_limit")
     check.expectEqual(c.prompt.verifyMaxTokens, 64, "prompt verify_max_tokens")
+    check.expectEqual(c.prompt.coordinateGrid, false, "prompt coordinate_grid default off")
     check.expectEqual(c.loop.maxSteps, 40, "max steps")
     check.expectEqual(c.loop.maxActionsPerStep, 3, "max actions")
     check.expect(c.loop.verifyBeforeDone, "verify before done")
@@ -119,6 +120,16 @@ func configChecks() {
                                       { try Config.decode(Data(#"{"prompt":{"top_p":1.5}}"#.utf8)) }) {
         check.expectEqual(error as? ConfigError, ConfigError.invalidValue("prompt.top_p"),
                           "invalid prompt top_p error")
+    }
+    if let parsed = try? Config.decode(Data(#"{"prompt":{"coordinate_grid":true}}"#.utf8)) {
+        check.expectEqual(parsed.prompt.coordinateGrid, true, "prompt coordinate_grid override")
+        check.expectEqual(parsed.prompt.temperature, 0.1, "coordinate_grid keeps defaults")
+    } else {
+        check.expect(false, "coordinate_grid config rejected")
+    }
+    if let error = check.expectThrows("invalid prompt coordinate_grid",
+                                      { try Config.decode(Data(#"{"prompt":{"coordinate_grid":"yes"}}"#.utf8)) }) {
+        check.expect(error is ConfigError, "invalid prompt coordinate_grid error")
     }
 
     let cloudJSON = Data(#"""

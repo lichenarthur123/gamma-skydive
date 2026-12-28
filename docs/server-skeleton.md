@@ -323,7 +323,7 @@ data: [DONE]
 服务端不再装配提示词。客户端在 `PromptBuilder`（`client/Sources/GammaSkydiveCore/Prompt.swift`）中构造 `messages`，经 `POST /v1/chat/completions` 发送：
 
 - `system`：固定规则、动作 DSL 语义、`caps`
-- `user`：`content` 数组 = 文本（任务 + `[elements]` + `[history]` + `[notes]`）+ 1 张 `image_url` 截图（data URL）
+- `user`：`content` 数组 = 文本（任务 + `[elements]` + `[history]` + `[notes]`）+ 1 张 `image_url` 截图（data URL；客户端可在上传前按 `prompt.coordinate_grid=true` 叠加坐标网格，宽高与坐标系不变，服务端原样转发）
 - 请求参数：`temperature=0.1`、`top_p=0.9`、`max_tokens=512`、`stream=true`、`stream_options.include_usage=true`、`chat_template_kwargs.enable_thinking=false`、`guided_grammar=ActionsGrammar.ebnf`
 
 字段定义、截断规则与请求示例见 `docs/client-skeleton.md` §4.3、§6。
@@ -627,3 +627,4 @@ WantedBy=multi-user.target
 | 2026-12-18 | §7 同步客户端 `done` 校验的 `actions` 取会话动作尾部 24 条（原 8 条） | 跨应用多步骤任务中 8 条动作记录看不到早期步骤，客户端扩到 24 条后文档引用保持一致 |
 | 2026-12-28 | §4.2 `model` 字段说明补充客户端端点差异（local 不发送、cloud 发送 `transport.cloud.model`） | 客户端新增可切换云端点后，跨端文档注明字段来源，服务端白名单与行为不变 |
 | 2026-12-28 | 客户端完整任务基准更名为 arenabench：§6.2、§12 的评测引用同步改为 arenabench | 与客户端 `docs/bench.md` 的 stepbench / arenabench 命名保持一致 |
+| 2026-12-28 | §6 注明动作生成截图可由客户端按 `prompt.coordinate_grid` 在本地叠加坐标网格（宽高与坐标系不变），`system` 规则补网格刻度说明与画布提示词消融（移除固定坐标示例、落水按最新截图重新对齐、截图到动作延迟提醒）；跨端 API/图片字段契约不变，服务端原样转发 | 客户端低成本画布优化：可选截图坐标网格 + 系统提示词消融，服务端无需改动 |
