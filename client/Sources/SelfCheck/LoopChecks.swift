@@ -167,7 +167,63 @@ private func makeLoop(_ script: [CompletionEvent], elements: [Element] = [],
                    source: source, elements: elementsSource, transport: transport, runner: runner)
 }
 
+func doneGuardChecks() {
+    let negatives: [(String, String)] = [
+        ("结算画面显示：未过关 · 140/1000，结果：落水过多，落水5次，本次运行结束。", "未过关"),
+        ("任务未完成，还需要继续", "未完成"),
+        ("测试未通过", "未通过"),
+        ("游戏失败", "失败"),
+        ("结果：落水过多", "落水过多"),
+        ("请求超时", "超时"),
+        ("未达标", "未达标"),
+        ("目标未达成", "目标未达成"),
+        ("得分 0 分", "0 分"),
+        ("The test did not pass", "did not pass"),
+        ("Task failed", "failed"),
+        ("Timeout waiting for result", "timeout"),
+        ("Operation incomplete", "incomplete"),
+        ("not completed", "not completed"),
+        ("game over without reaching the target", "game over without"),
+        ("没有过关", "没有过关"),
+        ("没成功", "没成功"),
+        ("不满足要求", "不满足要求"),
+        ("任务失败：无法继续", "任务失败"),
+    ]
+    for (text, expected) in negatives {
+        check.expectEqual(DoneGuard.negativeConclusion(in: text), expected,
+                          "done guard negative: \(text)")
+    }
+
+    let positives = [
+        "全部完成",
+        "已通过验证",
+        "没有失败记录",
+        "已导出成功",
+        "没有超时",
+        "任务已完成，文件已导出",
+        "操作成功完成",
+        "已保存并导出 xlsx 文件",
+        "All tasks completed successfully",
+        "Verification passed",
+        "No failures recorded",
+        "No timeout occurred",
+        "已通过测试，没有失败",
+        "本次操作未出现超时",
+        "通关成功",
+        "游戏结束：恭喜通关成功",
+        "completed with zero failures",
+    ]
+    for text in positives {
+        check.expectNil(DoneGuard.negativeConclusion(in: text),
+                        "done guard positive: \(text)")
+    }
+    check.expectNil(DoneGuard.negativeConclusion(in: nil), "done guard nil")
+    check.expectNil(DoneGuard.negativeConclusion(in: ""), "done guard empty")
+    check.expectNil(DoneGuard.negativeConclusion(in: "   "), "done guard blank")
+}
+
 func loopChecks() async {
+    doneGuardChecks()
     do {
         let recorder = CapturingRecorder()
         let h = makeLoop(actionEvents(["click #1", "done \"已保存\""]), elements: [testElement(1)],
@@ -859,6 +915,63 @@ func loopChecks() async {
                           "drift leaves element target unchanged")
         check.expect(!elementEvents.contains { $0.hasPrefix("drift:") },
                      "drift element target skips compensation")
+    }
+
+    do {
+        let h = makeLoop(actionEvents(["click #1",
+                                       "done \"结算画面显示：未过关 · 140/1000，结果：落水过多，落水5次，本次运行结束。\""]),
+                         elements: [testElement(1)]) {
+            $0.loop.maxSteps = 1
+        }
+        var events: [String] = []
+        h.loop.onEvent = { events.append($0) }
+        let result = await h.loop.run(task: "test", session: h.session)
+        check.expectEqual(result.outcome, Loop.Outcome.exhausted,
+                          "done guard rejects negative done")
+        check.expect(h.session.status != .done, "done guard does not close the session")
+        check.expect(h.session.history.contains { $0.r == "FAILED: rejected_done" },
+                     "done guard history is FAILED: rejected_done")
+        check.expect(h.session.notes.contains("结论自相矛盾"), "done guard prepends hint")
+        check.expect(h.session.notes.contains("未过关"), "done guard hint carries matched term")
+        check.expectEqual(h.transport.verifyCalls, 0, "done guard rejects before verify")
+        check.expect(events.contains { $0.contains("done guard: rejected") },
+                     "done guard emits log event")
+    }
+
+    do {
+        let h = makeLoop(actionEvents(["done \"未过关\""])) {
+            $0.loop.maxSteps = 10
+        }
+        let result = await h.loop.run(task: "test", session: h.session)
+        check.expectEqual(result.outcome, Loop.Outcome.failed,
+                          "repeated done guard rejections fail")
+        check.expectEqual(result.steps, 3, "done guard limit uses no_progress_limit")
+        check.expectEqual(result.reason, "done rejected 3 times", "done guard failure reason")
+        check.expectEqual(h.session.status, SessionStatus.failed, "done guard failure status")
+        check.expectEqual(h.transport.verifyCalls, 0, "done guard never verifies negative done")
+    }
+
+    do {
+        let h = makeLoop(actionEvents(["done \"未达标\""])) {
+            $0.loop.verifyBeforeDone = false
+            $0.loop.maxSteps = 1
+        }
+        let result = await h.loop.run(task: "test", session: h.session)
+        check.expectEqual(result.outcome, Loop.Outcome.exhausted,
+                          "done guard works with verify disabled")
+        check.expect(h.session.history.contains { $0.r == "FAILED: rejected_done" },
+                     "done guard history with verify disabled")
+        check.expectEqual(h.transport.verifyCalls, 0, "done guard skips verify when disabled")
+    }
+
+    do {
+        let h = makeLoop(actionEvents(["done \"已导出成功，全部完成\""])) {
+            $0.loop.maxSteps = 1
+        }
+        let result = await h.loop.run(task: "test", session: h.session)
+        check.expectEqual(result.outcome, Loop.Outcome.done,
+                          "positive done is not guarded")
+        check.expectEqual(h.transport.verifyCalls, 1, "positive done still verifies")
     }
 
     do {
