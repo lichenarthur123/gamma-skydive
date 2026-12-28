@@ -303,7 +303,17 @@ public final class Loop {
 
             if let done = ctx.pendingDone {
                 var rejected = false
-                if deps.config.loop.verifyBeforeDone {
+                var guardRejected = false
+                if let negative = DoneGuard.negativeConclusion(in: done.text) {
+                    emit("done guard: rejected (\(negative))")
+                    session.append(history: HistoryItem(a: historyAction(done, table: table),
+                                                        r: "FAILED: rejected_done"))
+                    prepend("结论自相矛盾：done 文本显示任务未达成（\(negative)）。若确实未成功请输出 fail \"原因\"；若还能补救请继续动作，不要输出 done。",
+                            to: session)
+                    rejected = true
+                    guardRejected = true
+                    blockedDones += 1
+                } else if deps.config.loop.verifyBeforeDone {
                     deps.source.markAction(at: deps.clock.now())
                     let after = deps.source.latest(after: deps.clock.now(), waitMs: 800) ?? frame
                     let before = ctx.lastActionFrame ?? frame
@@ -342,15 +352,17 @@ public final class Loop {
                         prepend("验证驳回：\(reason)。请执行未完成的下一步动作，不要再次输出 done\(exportHint)；确实无法继续时才输出 fail", to: session)
                         rejected = true
                         blockedDones += 1
-                        if blockedDones >= deps.config.loop.noProgressLimit {
-                            record(session: session, step: step, task: task, frame: frame, table: table,
-                                   lines: ctx.executedLines, results: ctx.results, model: ctx.model,
-                                   request: ctx.request, timing: makeTiming(ctx), usage: ctx.usage)
-                            session.set(status: .failed)
-                            return TaskResult(outcome: .failed, steps: step + 1,
-                                              reason: "verification rejected done \(blockedDones) times")
-                        }
                     }
+                }
+                if rejected, blockedDones >= deps.config.loop.noProgressLimit {
+                    record(session: session, step: step, task: task, frame: frame, table: table,
+                           lines: ctx.executedLines, results: ctx.results, model: ctx.model,
+                           request: ctx.request, timing: makeTiming(ctx), usage: ctx.usage)
+                    session.set(status: .failed)
+                    let reason = guardRejected
+                        ? "done rejected \(blockedDones) times"
+                        : "verification rejected done \(blockedDones) times"
+                    return TaskResult(outcome: .failed, steps: step + 1, reason: reason)
                 }
                 if !rejected {
                     let result = ActionResult(actionID: actionID(session, step, ctx.actionIndex),
