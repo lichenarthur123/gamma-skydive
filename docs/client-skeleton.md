@@ -147,6 +147,7 @@ client/
       Protocol.swift         # chat completions 线协议（ChatRequest / CompletionEvent / CompletionResult / ActionResult / StepRecord）
       Prompt.swift           # prompt：动作生成与 done 校验的 messages 组装
       ScreenshotGrid.swift   # prompt：可选截图坐标网格叠加（CoreGraphics/ImageIO）
+      DriftCompensator.swift # loop：坐标动作执行前的屏幕平移补偿（CoreGraphics/ImageIO）
       ActionsGrammar.swift   # prompt：动作 DSL 与校验 verdict 的 EBNF
       CompletionStream.swift # prompt：流式文本行缓冲（按 \n 切完整行、finish 处理）
       VerifyParser.swift     # prompt：解析 ok / reject / unknown
@@ -189,7 +190,7 @@ client/
 | `input` | 动作 → `OSEvent` 纯规划、系统注入、按住状态与释放 | 是 |
 | `gate` | 允许/确认/拒绝规则 | 部分 |
 | `executor` | 鼠标键盘注入、稳定期 | 是 |
-| `loop` | 步进、终止、恢复；提示词组装、逐行解析、空回复重试、`done` 文本守卫与校验、`say` 笔记维护 | 否 |
+| `loop` | 步进、终止、恢复；提示词组装、逐行解析、空回复重试、`done` 文本守卫与校验、`say` 笔记维护；可选坐标动作执行前帧漂移补偿 | 否 |
 | `session` | 状态、输入锁、断线续跑 | 否 |
 | `recorder` | JSONL 追加、回放 | 否 |
 | `shell` | 悬浮输入框与下拉进度/确认面板、全局快捷键、壳窗口截图与共享排除、面板位置记忆 | 是 |
@@ -521,6 +522,7 @@ def handle_line(line):
 
 - 只执行**完整行**。空回复或只有无法解析的行：用 `temperature=0` 重试一次；仍无有效行计入静默步；本步只有 `say`（没有任何 `say` 之外的有效动作行）同样计入静默步。`finish_reason=length` 或缺失时丢弃未换行尾行，只有 `stop` 才 flush 尾行。
 - `capture.latest` 优先返回采集时刻晚于 `after` 的帧；若屏幕没有变化、等待到 `wait_ms` 仍无新帧，则返回环形缓冲中的最新帧（动作没有引起画面变化时即动作前那一帧），只有缓冲为空才返回 `None`。这样静态页面不会因 `heartbeat_s` 与等待窗口同为 1 s 的竞态白丢一步。
+- 坐标动作漂移补偿（`loop.drift_compensation`，默认 `false`；开启后仅对带屏幕坐标的动作 `click` / `double` / `right` / `move` / `drag` / `scroll` / `point` 生效，元素寻址与非坐标动作不受影响）：在动作交给 `runner.run` 前同步取一帧最新画面（`capture.latest(after: now, wait_ms: 0)`，非阻塞），若其 `ts` 不晚于模型帧、尺寸不一致或 JPEG 解码失败则放弃并 `emit("drift: skip <reason>")`。否则把模型帧与新帧都解码为灰度图（最长边 640，`DriftCompensator.grayImage`），做 2× 降采样金字塔 SAD 平移搜索：粗层全范围搜索（单轴最大位移 `loop.drift_compensation_max_px`，默认 400 px；重叠区域不足半幅的位移跳过），逐层细化到灰度图像素级，再折算回原始帧像素。仅当帧纹理（灰度标准差）≥2、最佳位移匹配代价低于零位移代价的 0.8 倍（`best < zero * 0.8`）、且单轴位移 ≥6 px 且 ≤ 上限时才应用：`drag` 的起点、全部 `via` 中间点与终点以及 `to` 坐标等所有屏幕坐标均平移并 clamp 到 `[0, width-1] × [0, height-1]`，其它字段保持不变；执行、历史、`actions` / `ctx.executedLines` / `ctx.sessionActions` 与 `act` 日志均使用平移后的动作行，并 `emit("drift: dx=<dx> dy=<dy> applied")`。位移低于 6 px（含静态画面）、置信不足、位移超过上限或纹理过低均放弃，分别 `emit("drift: skip below_min|no_confident_match|too_large|low_texture|size_mismatch|decode_failed|no_new_frame")`。默认关闭时零开销、行为与旧版完全一致。
 - 边收边执行，一条执行完再处理下一行；`done` 挂起为 `pendingDone` 并停止当前流，`fail` 执行后挂起并停止当前流。
 - `stale_target` 或超出 `MAX_ACTIONS`（`loop.max_actions_per_step`，默认 3，客户端本地截断）后停止取新动作，本步剩余输出只读不执行。模型引用了当前元素表中不存在的编号时（`#N` 无法在 `table` 中解析），历史记 `FAILED: stale_target`，并把「元素 #N 不在当前元素表中：只能使用 [elements] 里列出的编号，或改用 click x y 按截图坐标点击。」前置到 `notes` 供下一步纠偏。安全门的批量确认阈值仍用 `gate.actionsThisStep` 计数。
 - 步骤边界：`open`、`wait`、`press return`、`press escape`、`done`、`fail` 执行完就停止本步剩余动作。打开应用、等待或提交按键之后界面必然要变，继续执行同一批动作会踩到旧界面。
@@ -773,6 +775,8 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 | `loop.max_actions_per_step` | 3 | 客户端本地截断本步执行动作数，不再随请求发送 |
 | `loop.no_progress_limit` | 3 | — |
 | `loop.verify_before_done` | true | `done` 前由客户端发非流式校验请求 |
+| `loop.drift_compensation` | false | 坐标动作执行前用最新帧与模型帧做灰度平移匹配并修正坐标；默认关闭零开销 |
+| `loop.drift_compensation_max_px` | 400 | 漂移补偿单轴最大位移（0–1600 px），超过上限或位移低于 6 px 时放弃补偿 |
 | `gate.confirm` | `{}` | 按规则名覆盖确认：键为 `drag` / `batch` / `unknown_app` / `sensitive_text`，值为 `false` 表示该规则不再确认 |
 | `gate.max_clicks_per_sec` | 4 | — |
 | `log.dir` | `~/.gamma-skydive/sessions` | — |
@@ -841,7 +845,7 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 
 失败分类固定为四类，便于定位：定位错、理解错、执行错、验证错。
 
-自检：`cd client && swift run self-check` 跑纯逻辑检查（坐标换算、变化门控、元素表与 stale、DSL、动作文法与校验、提示词组装、截图坐标网格、流式行缓冲、SSE 与 chunk 映射、配置与端点解析、基准评分、`done` 文本守卫、主循环），全绿时退出码 0；2026-12-28 为 817 项通过。Command Line Tools 不带 XCTest，因此检查以普通可执行目标实现；迁移到 Xcode 后可平移为 XCTest。
+自检：`cd client && swift run self-check` 跑纯逻辑检查（坐标换算、变化门控、元素表与 stale、DSL、动作文法与校验、提示词组装、截图坐标网格、`done` 文本守卫、漂移补偿、流式行缓冲、SSE 与 chunk 映射、配置与端点解析、基准评分、主循环），全绿时退出码 0；2026-12-28 为 867 项通过。Command Line Tools 不带 XCTest，因此检查以普通可执行目标实现；迁移到 Xcode 后可平移为 XCTest。，全绿时退出码 0；2026-12-28 为 __COUNT__ 项通过。Command Line Tools 不带 XCTest，因此检查以普通可执行目标实现；迁移到 Xcode 后可平移为 XCTest。
 
 ### 13.1 与服务端联调结论（2026-12-17）
 
@@ -962,4 +966,5 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 | 2026-12-28 | 迁入 arena-restore 的视觉任务支持：`drag` 支持带中间点的连续曲线 `drag x1 y1 x2 y2 [x3 y3 ...]`（`Action.via`、`Action.line` 还原、最多 32 点、中间点越界校验、`EventPlanner` 按 ≤ 10 px 细分插值、`ActionsGrammar.ebnf` 增加 `xy` 规则）；`Loop.intentSignature` 对坐标寻址动作保留坐标、`drag` 保留完整点序列；§4.3 system 规则补曲线画布/单笔画与结算未达标 `fail` 约束，§4.4 补 `via` 示例；§6/§7.1/§7.2/§8.4 同步；`DSLChecks` / `EventPlanChecks` / `LoopChecks` / `PromptChecks` 补断言，`BenchChecks` manifest 21 case；自检 715 项 | 为 arenabench 的 Skydive-Arena 视觉任务（A2 画路救企鹅）提供曲线拖拽能力，并把坐标动作从「视为同一意图」改为按完整路径区分，避免连续不同落点的绘制被误判为重复步 |
 | 2026-12-28 | 新增 `prompt.coordinate_grid`（bool，默认 false）与 `ScreenshotGrid.swift`：动作生成截图上传前可选叠加淡色坐标网格（每 100 px 细线 + 上/左边缘像素刻度，宽高与坐标系不变，JPEG q70 重编码；关闭时字节不变），`PromptBuilder.stepRequest` 按配置接入，`done` 校验双图不叠加；system 规则画布段落消融：移除曲线 `drag` 的固定数字坐标示例，落水改为先按 Z 撤销再按最新截图重新对齐雪面高度和缺口两岸后重画，补充截图到动作执行延迟与镜头滚动时以最新截图重新定位的提醒，并说明附图带坐标网格时按刻度读取/换算坐标；§3 目录、§4.3、§10、§13、§14 同步；`PromptChecks` / `ConfigChecks` 补断言，自检 734 项 | cloud 端点企鹅关 2 模型各 2 局全 FAIL：雪面 y 定位错 35–73 px、旧截图坐标用于约 2 s 后执行的 drag 导致笔画横移 45–160 px、固定坐标示例可能锚定输出、落水后提示鼓励画高导致悬空；坐标网格默认关闭不影响既有截图字节与 21-case 契约 |
 | 2026-12-28 | 重复动作守卫：意图签名忽略 `wait` / `say` / `point` / `move` / `focus` 等不改屏动作，`[drag, wait]`、`wait`、`[drag, wait]` 计为连续相同 `drag`；纯 `wait` / `point` / `move` / `focus` 达 `no_progress_limit` 提示、`2×` 按 `no_progress` 终止；同一序列达 `no_progress_limit` 时提示「禁止原样重发，必须改变做法、改变坐标或先撤销」，超过阈值（`no_progress_limit + 1` 起）拒绝执行并记 `BLOCKED: duplicate action ...`（不记 `ok`），`2×` 终止；交替循环同样提示/拒绝/`2×` 终止，不误伤 `click → type → press enter` 三步序列；`press z`、方向键等合法重复输入有界放行；§4.7 / §6 / §11 / §13 同步；自检 740 项 | 企鹅关实跑证据（qwen 重复同一条 `drag` 5–10 次耗光墨水、deepseek `drag+wait` 与 `wait` 交替重复）显示旧守卫被 `wait` / `say` 打断且只提示不拦截，需在重复且无进展时拒绝原样重发并提前结束 |
+| 2026-12-28 | 新增 `loop.drift_compensation`（bool，默认 false）与 `loop.drift_compensation_max_px`（默认 400，0–1600）及 `DriftCompensator.swift`：坐标动作执行前同步取最新帧（`capture.latest(after: now, wait_ms: 0)`），灰度降采样金字塔 SAD 平移估计（纹理门槛、`best < zero * 0.8`、位移 6 px–上限），平移 `click` / `double` / `right` / `move` / `drag` / `scroll` / `point` 等坐标动作的全部坐标并 clamp，日志/历史使用平移后的动作行并 `emit("drift: ...")`；元素寻址与非坐标动作不受影响，默认关闭零开销；§3 目录与模块表、§6 主循环、§10 配置、§13 自检 809 项同步 | 模型截图与动作执行之间有 1–3 s 延迟，持续运动画面（游戏/视频/轮播/自动滚动）按旧截图坐标点击或拖拽会整体偏移；需要客户端通用、页面无关的屏幕漂移补偿能力 |
 | 2026-12-28 | 新增 `DoneGuard.swift` 纯函数 `negativeConclusion(in:)`：`done` 文本明确表达目标未达成（中文未过关/未通过/未完成/失败/落水过多/超时/未达标/0 分等，英文 not passed/failed/timeout/not completed 等，大小写不敏感）时按 verify 驳回处理，排除 `全部完成`/`已通过验证`/`没有失败记录`/`没有超时` 等正向上下文；`Loop` 在 verify 前（无论 `verify_before_done` 开关）先跑守卫，命中时 `emit("done guard: rejected (<命中词>)")`、历史记 `FAILED: rejected_done`、`notes` 前置 `结论自相矛盾：…`、`blockedDones++` 与 verify 驳回共用计数，达 `no_progress_limit` 以 `failed` 结束（原因 `done rejected N times`）；`verifyTemplate` 补规则：任务要求达成目标/通过测试或通关关卡而截图显示未过关、失败、结算未达标、超时或结果明显未出现时必须 `reject`，不得因动作记录结束或模型自称完成输出 `ok`，即使动作记录看起来完整也 `reject`；§2.2 / §3 / §4.3 / §4.7 / §6 / §11 / §13 同步；自检 817 项（新增 DoneGuard 正反例 39 项、Loop 守卫 17 项、Prompt 2 项） | 线上 `falseDone`：模型 `done "结算画面显示：未过关 · 140/1000，结果：落水过多，落水5次，本次运行结束。"` 文本自写未过关却被 verify 判 `ok`，需客户端通用文本守卫拦下并在 verify 提示词中明确失败/未过关/超时结算必须 `reject`；未做真实驱动验证 |

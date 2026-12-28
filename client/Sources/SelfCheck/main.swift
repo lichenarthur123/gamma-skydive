@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 
 suite("geometry") { geometryChecks() }
+suite("drift") { driftChecks() }
 suite("frame gate") { frameGateChecks() }
 suite("elements") { elementChecks() }
 suite("dsl") { dslChecks() }

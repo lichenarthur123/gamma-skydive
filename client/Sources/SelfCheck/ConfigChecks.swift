@@ -41,6 +41,8 @@ func configChecks() {
     check.expectEqual(c.loop.maxSteps, 40, "max steps")
     check.expectEqual(c.loop.maxActionsPerStep, 3, "max actions")
     check.expect(c.loop.verifyBeforeDone, "verify before done")
+    check.expectEqual(c.loop.driftCompensation, false, "drift compensation default off")
+    check.expectEqual(c.loop.driftCompensationMaxPx, 400, "drift compensation max px default")
     check.expectEqual(c.log.dir, "~/.gamma-skydive/sessions", "log dir")
     check.expectEqual(c.log.retainDays, 7, "retain days")
     check.expectNoThrow(try c.validate(), "defaults validate")
@@ -130,6 +132,32 @@ func configChecks() {
     if let error = check.expectThrows("invalid prompt coordinate_grid",
                                       { try Config.decode(Data(#"{"prompt":{"coordinate_grid":"yes"}}"#.utf8)) }) {
         check.expect(error is ConfigError, "invalid prompt coordinate_grid error")
+    }
+
+    if let parsed = try? Config.decode(Data(
+        #"{"loop":{"drift_compensation":true,"drift_compensation_max_px":120}}"#.utf8))
+    {
+        check.expectEqual(parsed.loop.driftCompensation, true, "drift compensation override")
+        check.expectEqual(parsed.loop.driftCompensationMaxPx, 120, "drift max px override")
+        check.expectEqual(parsed.loop.maxSteps, 40, "drift keeps loop defaults")
+    } else {
+        check.expect(false, "drift compensation config rejected")
+    }
+    if let error = check.expectThrows("invalid drift max px",
+                                      { try Config.decode(Data(#"{"loop":{"drift_compensation_max_px":2000}}"#.utf8)) })
+    {
+        check.expectEqual(error as? ConfigError,
+                          ConfigError.invalidValue("loop.drift_compensation_max_px"),
+                          "invalid drift max px error")
+    }
+    if let error = check.expectThrows("invalid drift bool",
+                                      { try Config.decode(Data(#"{"loop":{"drift_compensation":"yes"}}"#.utf8)) }) {
+        check.expect(error is ConfigError, "invalid drift bool error")
+    }
+    if let error = check.expectThrows("unknown loop key",
+                                      { try Config.decode(Data(#"{"loop":{"drift":true}}"#.utf8)) }) {
+        check.expectEqual(error as? ConfigError, ConfigError.unknownKey("loop.drift"),
+                          "unknown loop key error")
     }
 
     let cloudJSON = Data(#"""

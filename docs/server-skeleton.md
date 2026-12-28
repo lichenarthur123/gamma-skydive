@@ -328,6 +328,8 @@ data: [DONE]
 
 字段定义、截断规则与请求示例见 `docs/client-skeleton.md` §4.3、§6。
 
+客户端本地另有可选配置 `loop.drift_compensation`（bool，默认 `false`）与 `loop.drift_compensation_max_px`（默认 400）：仅在坐标动作交给客户端执行器前，用最新本地帧与模型帧做灰度平移匹配并修正客户端执行坐标；不改变上行 `messages`、图像、请求字段或服务端 API 契约，服务端无感知（详见 `docs/client-skeleton.md` §6、§10）。
+
 ### 6.1 token 预算（单步，客户端参考）
 
 | 部分 | 估算 |
@@ -629,4 +631,5 @@ WantedBy=multi-user.target
 | 2026-12-28 | §4.2 `model` 字段说明补充客户端端点差异（local 不发送、cloud 发送 `transport.cloud.model`） | 客户端新增可切换云端点后，跨端文档注明字段来源，服务端白名单与行为不变 |
 | 2026-12-28 | 客户端完整任务基准更名为 arenabench：§6.2、§12 的评测引用同步改为 arenabench | 与客户端 `docs/bench.md` 的 stepbench / arenabench 命名保持一致 |
 | 2026-12-28 | §6 注明动作生成截图可由客户端按 `prompt.coordinate_grid` 在本地叠加坐标网格（宽高与坐标系不变），`system` 规则补网格刻度说明与画布提示词消融（移除固定坐标示例、落水按最新截图重新对齐、截图到动作延迟提醒）；跨端 API/图片字段契约不变，服务端原样转发 | 客户端低成本画布优化：可选截图坐标网格 + 系统提示词消融，服务端无需改动 |
+| 2026-12-28 | §6 注明客户端本地 `loop.drift_compensation` / `loop.drift_compensation_max_px` 配置（默认关闭）只在客户端执行坐标动作前做本地帧平移补偿，不改变跨端消息、图像与服务端 API 契约 | 客户端新增坐标动作执行前屏幕漂移补偿能力，需在两份骨架文档同步配置键与行为说明 |
 | 2026-12-28 | §7 同步客户端 `done` 文本守卫与加强后的校验提示词：命中否定结论时客户端在发校验请求前直接驳回（`FAILED: rejected_done`、notes 前置 `结论自相矛盾：…`、与 verify reject 共用 `blockedDones` 计数，达上限 `failed` 原因 `done rejected N times`）；校验提示词要求截图显示未过关/失败/结算未达标/超时或结果明显未出现时输出 `reject`，不得因动作记录结束或模型自称完成输出 `ok`；跨端 API 字段与请求结构不变 | 客户端新增 `DoneGuard.swift` 与 `Prompt.swift` 校验规则，服务端仍只透传请求，契约同步说明 `done` 校验前置守卫行为 |

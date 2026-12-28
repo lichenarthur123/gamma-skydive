@@ -254,6 +254,8 @@ public struct Config: Codable, Equatable, Sendable {
         public var maxActionsPerStep: Int = 3
         public var noProgressLimit: Int = 3
         public var verifyBeforeDone: Bool = true
+        public var driftCompensation: Bool = false
+        public var driftCompensationMaxPx: Int = 400
 
         public init() {}
 
@@ -262,6 +264,8 @@ public struct Config: Codable, Equatable, Sendable {
             case maxActionsPerStep = "max_actions_per_step"
             case noProgressLimit = "no_progress_limit"
             case verifyBeforeDone = "verify_before_done"
+            case driftCompensation = "drift_compensation"
+            case driftCompensationMaxPx = "drift_compensation_max_px"
         }
 
         public init(from decoder: Decoder) throws {
@@ -271,6 +275,9 @@ public struct Config: Codable, Equatable, Sendable {
             maxActionsPerStep = try d.decodeIfPresent(Int.self, forKey: .maxActionsPerStep) ?? def.maxActionsPerStep
             noProgressLimit = try d.decodeIfPresent(Int.self, forKey: .noProgressLimit) ?? def.noProgressLimit
             verifyBeforeDone = try d.decodeIfPresent(Bool.self, forKey: .verifyBeforeDone) ?? def.verifyBeforeDone
+            driftCompensation = try d.decodeIfPresent(Bool.self, forKey: .driftCompensation) ?? def.driftCompensation
+            driftCompensationMaxPx = try d.decodeIfPresent(Int.self, forKey: .driftCompensationMaxPx)
+                ?? def.driftCompensationMaxPx
         }
     }
 
@@ -367,7 +374,8 @@ public struct Config: Codable, Equatable, Sendable {
         "redact": ["apps"],
         "transport": ["endpoint", "base_url", "cloud", "connect_ms", "first_byte_ms", "timeout_ms", "retries"],
         "prompt": ["temperature", "top_p", "max_tokens", "max_elements", "history_limit", "verify_max_tokens", "coordinate_grid"],
-        "loop": ["max_steps", "max_actions_per_step", "no_progress_limit", "verify_before_done"],
+        "loop": ["max_steps", "max_actions_per_step", "no_progress_limit", "verify_before_done",
+                 "drift_compensation", "drift_compensation_max_px"],
         "log": ["dir", "retain_days"],
     ]
 
@@ -433,6 +441,9 @@ public struct Config: Codable, Equatable, Sendable {
         guard (1...500).contains(loop.maxSteps) else { throw ConfigError.invalidValue("loop.max_steps") }
         guard (1...10).contains(loop.maxActionsPerStep) else { throw ConfigError.invalidValue("loop.max_actions_per_step") }
         guard (1...20).contains(loop.noProgressLimit) else { throw ConfigError.invalidValue("loop.no_progress_limit") }
+        guard (0...1600).contains(loop.driftCompensationMaxPx) else {
+            throw ConfigError.invalidValue("loop.drift_compensation_max_px")
+        }
         guard log.retainDays >= 0 else { throw ConfigError.invalidValue("log.retain_days") }
         guard URL(string: transport.baseURL) != nil else { throw ConfigError.invalidValue("transport.base_url") }
         guard ["local", "cloud"].contains(transport.endpoint) else {
