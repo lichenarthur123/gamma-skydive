@@ -88,6 +88,10 @@ func promptChecks() {
                  "verify rejects Numbers cmd+s only")
     check.expect(PromptBuilder.verifyText(task: "t", actions: ["click #1"]).contains("不要猜测或脑补屏幕上不存在的文件或条目"),
                  "verify forbids invented missing items")
+    check.expect(PromptBuilder.verifyText(task: "t", actions: ["click #1"]).contains("未过关、失败、结算未达标、超时"),
+                 "verify rejects failed or unpassed settlement")
+    check.expect(PromptBuilder.verifyText(task: "t", actions: ["click #1"]).contains("即使动作记录看起来完整也必须输出 reject"),
+                 "verify does not trust a complete action log alone")
 
     var prompt = Config.Prompt()
     prompt.maxElements = 3
