@@ -83,7 +83,7 @@
 │                                    │                                                      │
 │  GammaSkydiveCLI / GammaSkydiveShell / SelfCheck                                         │
 │  ┌───────────────────────────────────────────────────────────────────────────────────┐  │
-│  │ gamma-skydive: run / doctor / config check / bench / fullbench / replay           │  │
+│  │ gamma-skydive: run / doctor / config check / bench / replay                       │  │
 │  │ gamma-skydive-shell: 悬浮输入/进度/确认面板、全局快捷键                            │  │
 │  │ self-check: 纯逻辑自检（不依赖 XCTest）                                           │  │
 │  └───────────────────────────────────────────────────────────────────────────────────┘  │
@@ -148,7 +148,7 @@ client/
       CompletionStream.swift # prompt：流式文本行缓冲（按 \n 切完整行、finish 处理）
       VerifyParser.swift     # prompt：解析 ok / reject / unknown
       SSE.swift              # stream：SSE 分帧 + StreamChunkMapper
-      Bench.swift            # bench：stepbench / fullbench 的 manifest、评分、报表
+      Bench.swift            # bench：stepbench / arenabench 的 manifest、评分、报表
       Session.swift          # session
       SessionClock.swift     # 单调时钟
       Loop.swift             # loop：主循环、解析校验、笔记、重试
@@ -164,7 +164,7 @@ client/
     GammaSkydiveCLI/
       CLI.swift              # gamma-skydive 入口
       BenchRunner.swift      # bench 子命令：逐 case 发 /v1/chat/completions、评首动作
-      FullBenchRunner.swift  # bench --full：完整任务跑客户端循环、评 outcome
+      ArenaBenchRunner.swift # bench --arena：完整任务跑客户端循环、评 outcome
     GammaSkydiveShell/
       main.swift             # gamma-skydive-shell 入口、隐藏主菜单、信号处理
       ShellController.swift  # 任务生命周期、确认桥接、状态/时间线、热键与位置记忆
@@ -199,7 +199,7 @@ client/
 | `doctor` | 检查屏幕录制 / 辅助功能 / 事件投递权限；local 探测 `/healthz`、`/readyz`，cloud 显示 endpoint、模型名与 api key 是否已配置且不探测 healthz/readyz | `--config PATH` |
 | `config check` | 加载并校验配置，打印生效值（含 active endpoint、cloud base_url/model、`prompt.*` 与 `transport.retries`），不打印 api key | `--config PATH` |
 | `run` | 跑一个任务 | `--task TEXT`、`--mode dry_run\|drive`、`--yes`、`--config PATH` |
-| `bench` | 冻结截图上复放单步，评第一个动作与首动作延迟；加 `--full` 时跑完整任务并评结果 | `--manifest PATH`、`--runs N`、`--case NAME`、`--json`、`--config PATH`、`--full`、`--mode dry_run\|drive`、`--yes` |
+| `bench` | 冻结截图上复放单步，评第一个动作与首动作延迟；加 `--arena` 时跑完整任务并评结果 | `--manifest PATH`、`--runs N`、`--case NAME`、`--json`、`--config PATH`、`--arena`、`--mode dry_run\|drive`、`--yes` |
 | `replay` | 按步打印已记录会话 | `<session>`、`--config PATH` |
 
 - `drive` 必须带 `--yes` 才允许真实注入；默认 `dry_run`
@@ -214,7 +214,7 @@ client/
   - 提交后同一面板变成状态条并向下展开过程面板，显示状态、步数、耗时、任务、当前应用/窗口、动作时间线（`act` / `note` / `verify` 等）与最终结果；完成后出现「新任务」。执行中面板叠加移动光带与流动描边高亮，暂停/确认/结束后停止
   - 面板左侧握把（全部状态可见）与状态栏/标签/确认卡片空白处可拖动；执行中面板保持点击穿透，不接收拖动；位置记忆到 `UserDefaults` 键 `gamma.skydive.shell.x` / `gamma.skydive.shell.top`，保存左上角 x 与 maxY；右键菜单可重置位置或退出
   - 无 Dock 图标（`NSApp.setActivationPolicy(.accessory)`，`NSPanel` 为 `.nonactivatingPanel` 且不使用 `.main` 角色）；安装隐藏主菜单以支持面板输入框中的 Cmd+A/C/V 等编辑快捷键
-  - `bench` 默认只发 `/v1/chat/completions`、不注入输入；`bench --full` 驱动完整主循环，`drive` 时必须带 `--yes`。manifest、评分与结论文档见 `docs/bench.md`
+  - `bench` 默认只发 `/v1/chat/completions`、不注入输入；`bench --arena` 驱动完整主循环，`drive` 时必须带 `--yes`。manifest、评分与结论文档见 `docs/bench.md`
 
 ## 4. 数据结构
 
@@ -432,12 +432,12 @@ recorder.replay(session: str) -> Iterator[StepRecord]
 
 ### 5.1 HTTP 接口
 
-`run`、`bench`、`bench --full`、`doctor`、`config check` 与悬浮壳统一经 `Config.resolveEndpoint` 解析 `ResolvedEndpoint`（`client/Sources/GammaSkydiveCore/Config.swift`），不各自拼接 URL 或认证头。
+`run`、`bench`、`bench --arena`、`doctor`、`config check` 与悬浮壳统一经 `Config.resolveEndpoint` 解析 `ResolvedEndpoint`（`client/Sources/GammaSkydiveCore/Config.swift`），不各自拼接 URL 或认证头。
 
 | endpoint | 推理请求 | 认证 | health/ready |
 |---|---|---|---|
-| `local` | `POST {transport.base_url}/v1/chat/completions` | `GAMMA_SKYDIVE_TOKEN` 非空时带 `Authorization: Bearer <token>` | `GET /healthz`、`GET /readyz`（doctor 自检；fullbench 启动前探测 `/readyz`） |
-| `cloud` | `POST {transport.cloud.base_url}/chat/completions`（base 已含 `/v1`，构造时去除末尾斜杠，不重复拼 `/v1`） | 必带 `Authorization: Bearer <GAMMA_SKYDIVE_CLOUD_API_KEY>` | 无；doctor 与 fullbench 不请求 `/healthz`、`/readyz` |
+| `local` | `POST {transport.base_url}/v1/chat/completions` | `GAMMA_SKYDIVE_TOKEN` 非空时带 `Authorization: Bearer <token>` | `GET /healthz`、`GET /readyz`（doctor 自检；arenabench 启动前探测 `/readyz`） |
+| `cloud` | `POST {transport.cloud.base_url}/chat/completions`（base 已含 `/v1`，构造时去除末尾斜杠，不重复拼 `/v1`） | 必带 `Authorization: Bearer <GAMMA_SKYDIVE_CLOUD_API_KEY>` | 无；doctor 与 arenabench 不请求 `/healthz`、`/readyz` |
 
 客户端对 local 服务端只使用以下路径（旧 `/v1/step`、`/v1/plan`、`/v1/verify` 已从服务端移除，返回 404）：
 
@@ -446,7 +446,7 @@ recorder.replay(session: str) -> Iterator[StepRecord]
 | POST | `/v1/chat/completions`（`stream=true`） | `loop.run` 每步动作生成 | 必需 |
 | POST | `/v1/chat/completions`（非流式） | 解析到 `done` 且 `loop.verify_before_done=true` 时做前后帧校验 | 条件 |
 | GET | `/healthz` | `gamma-skydive doctor` | 仅自检 |
-| GET | `/readyz` | `gamma-skydive doctor`、`gamma-skydive bench --full` 启动前 | 仅自检 |
+| GET | `/readyz` | `gamma-skydive doctor`、`gamma-skydive bench --arena` 启动前 | 仅自检 |
 
 - `run` 启动前不探测 `/readyz`，直接发首步请求；服务端未就绪时表现为首个请求失败。
 - 不使用 `/metrics`；规划（纯文本 chat 请求）未实现调用点。
@@ -821,14 +821,14 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 | 层级 | 内容 |
 |---|---|
 | 单元 | DSL 解析与拒绝、坐标换算、脱敏、安全门规则表逐条、`input.plan` 事件展开（click / drag / scroll / type / select / append / 组合键）、步骤边界与无变化判定、`release_all` 顺序 |
-| 基准 | stepbench：冻结截图 + 元素表，判定首动作正确率与首动作 p50/p90；fullbench：完整任务跑真实循环，判定 outcome；manifest、评分与结论见 `docs/bench.md` |
+| 基准 | stepbench：冻结截图 + 元素表，判定首动作正确率与首动作 p50/p90；arenabench：完整任务跑真实循环，判定 outcome；manifest、评分与结论见 `docs/bench.md` |
 | 契约 | 假 transport：脚本化 `CompletionEvent`（content/finish/usage/error/done）、`complete` 返回或抛错、`cancel`；`finish_reason=length` 丢尾行、空回复 temp 0 重试、`done` 校验请求结构与 `ok`/`reject`/`unknown`/异常、`say` 写笔记、SSE chunk 映射、429/503/504 重试属性；元素表 stale 与 `executed_any` 语义 |
 | 端到端 | 虚拟机内 20–30 个真实任务，覆盖浏览器、表格、文件管理 |
 | 验收 | 任务成功率 ≥ 目标值；p95 单步 ≤ 2 s；输入锁零泄漏；急停 ≤ 100 ms 生效；`dry_run` 零注入 |
 
 失败分类固定为四类，便于定位：定位错、理解错、执行错、验证错。
 
-自检：`cd client && swift run self-check` 跑纯逻辑检查（坐标换算、变化门控、元素表与 stale、DSL、动作文法与校验、提示词组装、流式行缓冲、SSE 与 chunk 映射、配置与端点解析、基准评分、主循环），全绿时退出码 0；2026-12-28 为 686 项通过。Command Line Tools 不带 XCTest，因此检查以普通可执行目标实现；迁移到 Xcode 后可平移为 XCTest。
+自检：`cd client && swift run self-check` 跑纯逻辑检查（坐标换算、变化门控、元素表与 stale、DSL、动作文法与校验、提示词组装、流式行缓冲、SSE 与 chunk 映射、配置与端点解析、基准评分、主循环），全绿时退出码 0；2026-12-28 为 688 项通过。Command Line Tools 不带 XCTest，因此检查以普通可执行目标实现；迁移到 Xcode 后可平移为 XCTest。
 
 ### 13.1 与服务端联调结论（2026-12-17）
 
@@ -873,7 +873,7 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 - 新增 `Prompt.swift`、`ActionsGrammar.swift`、`CompletionStream.swift`、`VerifyParser.swift`；`Protocol.swift` / `SSE.swift` 重写为 chat completions 线协议与 SSE chunk 映射；`StepClient` 替换为 `ModelClient`；`Loop.swift` 改为客户端解析、校验、笔记维护与 `done` 双图校验；`BenchRunner` 改走 `/v1/chat/completions`。
 - 构建：`cd client && swift build` 成功；`swift run self-check` 574 passed, 0 failed。
 - 实机冒烟（`10.10.10.1:8080`，2026-12-18）：`/readyz` 200 且 `warmup=true`；`gamma-skydive doctor` 全绿；非流式 `POST /v1/chat/completions`（`enable_thinking=false`）返回 `ok`；旧 `/v1/step` 返回 404；`gamma-skydive bench --manifest bench/stepbench/manifest.json --runs 3` 12/12 通过，首动作 p50 161 ms、p90 223 ms（首次冷跑 4/4，p50 574 ms、p90 643 ms）。
-- fullbench 尚未在新网关下复跑；`dry_run` 实机任务与 `done` 双图校验的实机路径待复跑确认。
+- arenabench 尚未在新网关下复跑；`dry_run` 实机任务与 `done` 双图校验的实机路径待复跑确认。
 
 ## 14. 未决问题
 
@@ -885,7 +885,7 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 - 批量动作上限：默认 3 条是否合适（当前由客户端本地截断）
 - 规划：纯文本 chat 规划请求未接入调用点（`/v1/plan` 已移除），是否恢复「每 4 步重述状态」待定；429/503/504 退避重试与空回复 temp 0 重试已接入
 - verify 失败语义：`unknown`/空/异常按无结论 fail-open、连续 `no_progress_limit` 次 `reject` 以 `failed` 结束；是否对高风险管理动作强制拦截待定
-- 提示词与 token 预算：服务端不再装配提示词，`Prompt.swift` 文案、`ActionsGrammar.swift` 与 `prompt.*` 默认值需按 stepbench/fullbench 结果迭代
+- 提示词与 token 预算：服务端不再装配提示词，`Prompt.swift` 文案、`ActionsGrammar.swift` 与 `prompt.*` 默认值需按 stepbench/arenabench 结果迭代
 - 菜单栏：应用菜单栏（`AXMenuBar`）没有进元素表，模型只能按截图坐标点菜单栏，命中与否无法预先判断；是否按配额把顶层菜单项进表待定
 - 画布类应用：Numbers 单元格不通过 AX 暴露，元素表里没有可点的单元格；是否引入 AppleScript 或坐标网格兜底待定
 - 浏览器网页内容：Chrome 实测网页正文位于 `AXWebArea` 子树中，已通过仅保留网页子树解决浏览器外壳挤占元素表的问题；Safari 同样完整暴露网页表格、链接与静态文本。Feishu/Lark 等 Electron 应用在提升 `AXEnhancedUserInterface` 后才暴露内容区无障碍树（消息列表、聊天文本、输入框可见，见 §4.2）；该标志为应用级设置，首次读表有约 300 ms 等待，是否需要 OCR 文本元素兜底待定
@@ -909,7 +909,7 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 | 2026-12-17 | 联调记录更新：服务端已修 `verify_parse_error`、`wait` 毫秒输出、`actions` 上限放开（≥20 条 200）、新增步内 `note verify_rejected`；客户端把 `actions` 仍截断为 8 条 | 按修复后的服务端三次复跑核对，文档删除过期的「服务端上限 8 条」与 `verify_unavailable` 偏差描述 |
 | 2026-12-17 | §3 目录与 §3.1 新增 `bench` 子命令（`Bench.swift` / `BenchRunner.swift`）；新增 `docs/bench.md` 固化 manifest、expect 与报表契约；自检覆盖基准评分；`BenchRunResult` 的 Swift 字段改名 `scenario`，编码键仍为 `case` | `bench` 已进入客户端构建但缺契约文档，且 `case` 作字段名无法编译 |
 | 2026-12-17 | history 改为语义动作 + 统一结果前缀（`ok` / `FAILED:` / `DENIED:` / `DECLINED` / `parse_error:`，无变化追加 `NO EFFECT:`）；新增无变化检测与「连续无效步」早停；`open` / `wait` / `press return` / `press escape` 结束本步；新增 `select` / `append` 动词与 AX 选项选择、`Cmd+Down` 追加；点击可配悬停与按住时长；AX 增加无控件窗口缓存；新增 `ax.no_controls_ttl_ms`、`input.click_hover_ms`、`input.click_hold_ms`；`recorder.save` 同时落盘元素表原文 | 模型只能看到 `ok` / 动作原文，无法区分「没执行」与「执行了但没生效」，也没有下拉选择和追加文本的安全路径；画布类窗口每步白等 AX 预算 |
-| 2026-12-17 | §3 新增 `FullBenchRunner.swift`；`bench` 子命令新增 `--full` / `--mode` / `--yes`，完整任务基准复用主循环并按 outcome 判定；§13 基准改为 stepbench + fullbench；新增仓库级 `bench/` 目录与 `bench/run.sh` 结论入口 | 需要把「完整任务能否做完」纳入客户端基准，并与单步基准共用一套测试结论 |
+| 2026-12-17 | §3 新增 `ArenaBenchRunner.swift`；`bench` 子命令新增 `--arena` / `--mode` / `--yes`，完整任务基准复用主循环并按 outcome 判定；§13 基准改为 stepbench + arenabench；新增仓库级 `bench/` 目录与 `bench/run.sh` 结论入口 | 需要把「完整任务能否做完」纳入客户端基准，并与单步基准共用一套测试结论 |
 | 2026-12-17 | 元素表新增去重（`ElementCompaction`）：同标签、较小盒子被覆盖 ≥ 80% 的 `row` / `cell` / 静态文本只保留最具体的一条；访达图标视图的 `AXImage`（带标题且有 `AXOpen` / `AXPress`）以 `role=image` 进表 | 实测访达侧栏每个条目的 row/cell/text 三份回声占掉 120 条预算的一半，且图标视图里的目标文件因 `AXImage` 不在白名单而完全进不了元素表，模型只能盲点 |
 | 2026-12-17 | §4.2 遍历改为「按窗口顺序、窗口内广度优先」：前台窗口先走完再走后台窗口，候选上限放宽到 `ax.max_elements × 2` 后再去重截断；§7.2 增加 `enter` 与 `return` 等价的键名说明 | 实测访达同时开多个窗口时，一次跨窗口 BFS 会让后台窗口的浅层行挤掉前台窗口里的文件图标，120 条表里看不到目标文件；模型习惯写 `press enter`，原先被 DSL 拒绝 |
 | 2026-12-17 | §14 新增两项未决：菜单栏未进元素表、画布类应用（Numbers 单元格）无可点元素 | 复测观察到模型只能凭截图点菜单栏，以及 Numbers 画布上的盲点坐标 |
@@ -935,13 +935,14 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 | 2026-12-18 | §4.2 遍历前对目标进程提升 `AXEnhancedUserInterface`（每进程一次，新提升时等待 300 ms）；`Element` 新增 `focused` 字段、元素表行追加 `(focused)` 标记、文本类 `value` 按 `ElementRole.displayValue` 剥掉占位文本（`type #N` 写值复用同一函数）；§7.4 / §11 同步 | 飞书重启后 AX 树只剩 21 个原生外壳元素，聊天列表、消息文本与输入框对模型不可见；Electron/Chromium 应用需该标志才填充内容无障碍树；输入框占位文本被当成真实内容展示 |
 | 2026-12-18 | §6：无变化判定的动作时间戳改由首个改屏动作设置（`say` 等不改屏动作不设置）；引用不存在编号的 `stale_target` 在 `notes` 前置可用编号/坐标点击提示；`done` 校验 `actions` 从尾部 8 条扩到 24 条；§4.3 system 规则明确编号只能取当前 `[elements]`、不得编造 `#0`、`(focused)` 控件可直接 `type`、目标会话未打开先点会话条目而已打开时勿点顶部标题/联系人名/头像；§13 自检 579 项 | 飞书实跑中同一步 `say` + `open "飞书"` 误报 `NO EFFECT`（拿 `say` 的时间戳比较画面）；模型在飞书中反复点聊天标题打开资料卡，并在元素表为空时连续编造不存在的编号；跨应用多步骤任务的动作记录 8 条不足以让校验看到早期步骤 |
 | 2026-12-21 | §4.3 system 规则补 `move` / `drag` / `focus` / `point` 语义与「已完成并要求 done 时不再点保存/提交/加入按钮」；§13 自检 584 项；`PromptChecks` 补对应断言 | stepbench 112 用例首跑中 6 个 `move` 用例被模型输出为 `point`（prompt 未定义 `move` 且把 `point` 描述为只标记位置），`shop-done` / `textedit-done` 在可见操作按钮时误点按钮 |
-| 2026-12-21 | §4.3 system 规则补 Preview 调整颜色面板（`alt+cmd+c`、曝光/饱和度、`cmd+s`）、访达重命名选中项与批量改名、终端单行命令/`mdfind`/`pbcopy`/`wait`/勿装包、Numbers 导出 `.xlsx` 与表格单元格编辑（`NO EFFECT` 后直接 `type`、连续列 `type` + `press enter` 下移、`正在编辑` 时勿再点）；§6 / §8.4 表格单元格加入 `ElementRole.focusRoles`：`click` 跳过 `AXPress` 直接真实点击、聚焦类点击跳过无变化判定；§13 自检 591 项；`PromptChecks` 补对应断言 | fullbench 首轮基线（4/12）复盘：Preview 用例模型误点检查器或旋转；访达批量改名选中项错位；剪贴板用例 `find /` 卡住且命令拆步；Numbers 用例因 `open -na --args` 打开方式导致画布空白，修复后单元格 `AXPress` 返回成功但未选中导致后续 `type` 落空、模型反复点击同一单元格 |
+| 2026-12-21 | §4.3 system 规则补 Preview 调整颜色面板（`alt+cmd+c`、曝光/饱和度、`cmd+s`）、访达重命名选中项与批量改名、终端单行命令/`mdfind`/`pbcopy`/`wait`/勿装包、Numbers 导出 `.xlsx` 与表格单元格编辑（`NO EFFECT` 后直接 `type`、连续列 `type` + `press enter` 下移、`正在编辑` 时勿再点）；§6 / §8.4 表格单元格加入 `ElementRole.focusRoles`：`click` 跳过 `AXPress` 直接真实点击、聚焦类点击跳过无变化判定；§13 自检 591 项；`PromptChecks` 补对应断言 | arenabench 首轮基线（4/12）复盘：Preview 用例模型误点检查器或旋转；访达批量改名选中项错位；剪贴板用例 `find /` 卡住且命令拆步；Numbers 用例因 `open -na --args` 打开方式导致画布空白，修复后单元格 `AXPress` 返回成功但未选中导致后续 `type` 落空、模型反复点击同一单元格 |
 
-| 2026-12-21 | §4.3 system 规则补：每步必须有操作界面的动作、勿连续多步只输出 `say`；终端先看当前输入行、残留或 `command not found` 先 `press ctrl+u` 再整条输入；PDF 用 `PDFKit` JXA 或用「预览」；TextEdit `cmd+s` 保存与查找替换收尾；Numbers 应用名 `Numbers Creator Studio`、已有 `.xlsx` 改后须「文件」>「导出为」>「Excel…」→「保存…」→ `cmd+shift+g` →「导出」→「替换」、新建工作表用「插入」>「工作表」勿点「复制工作表」、合计用公式勿心算、时长按天存储用 `=D3*24*F3`、公式错误时直接 `type` 新公式；§6「静默步」改为「没有 `say` 之外的有效动作行」（只回 `say` 也计入），同步 §6 容错表与 §3 容错行；`Loop` 新增 `StepContext.sawNonSayAction`；§13 自检 605 项；`PromptChecks` / `LoopChecks` 补对应断言 | fullbench 第二轮复盘（6/12，falseDone 1）：Numbers 三例均未把改动导出写回原 `.xlsx`，`unique-names` 已填对却 verify 失败；`time-product` 脑算公式被报「公式错误」后反复点单元格；`netincome` 大量只发 `say`、误点「复制工作表」且心算求和错误；`textedit-replace-text` 替换后连点「全部」且从未 `cmd+s`；`secret-path-clipboard` 重复 `type` 把命令叠加成 `command not found`；`authors-table` 无 `pdftotext` 时反复 `say` 且 `open "Numbers"` 解析失败 |
-| 2026-12-21 | §4.3 system 规则把 Numbers 导出改为终端 `osascript -e 'tell application "Numbers Creator Studio" to export front document to POSIX file "/完整路径/文件名.xlsx" as Microsoft Excel'` 一次导出覆盖（保留菜单路径作为备选），明确 `cmd+s` 不会写回 `.xlsx` 且填好单元格或只按过 `cmd+s` 不得 `done`；终端规则改为已显示完整命令只按 `press enter`、空输入行勿按 `ctrl+u`、`for>`/引号未闭合等续行提示先 `press ctrl+c`、只有 `command not found` 残留时才清行并把 `type` + `press enter` 放同一步；`done` 校验要求本地文件保存/导出证据且 Numbers 任务只有 `cmd+s` 时 `reject`；`Loop` 对任务文本含 `xlsx`/`excel` 的校验驳回追加 Numbers 导出提示；`OpenTarget` 补本地化系统应用别名（`终端`/`Terminal`、`文本编辑`、`预览`、`计算器`、`备忘录`）；§6 静默步含仅 `say` 的步；§7.1 / §7.4 同步；§13 自检 612 项；`PromptChecks` / `LoopChecks` 补对应断言 | fullbench 第二轮复盘（基线 6/12，`falseDone=1`）：Numbers 三例均未把改动导出写回原 `.xlsx`，`unique-names` 已填对却 verify 失败；`time-product` 公式报「公式错误」后反复点单元格；`netincome` 大量只发 `say`、误点「复制工作表」且心算错误；`textedit-replace-text` 替换后连点「全部」且从未 `cmd+s`；`secret-path-clipboard` 重复 `type` 把命令叠加成 `command not found`；`authors-table` 无 `pdftotext` 时反复 `say` 且 `open "Numbers"` 解析失败；回测中 `ctrl+u` 指引过强导致终端的访达用例连续 `ctrl+u` 触发无进展守卫，已改为仅在有残留文字时清行并支持 `ctrl+c` 退出续行提示，回测 8/12、`falseDone=0`、无回归 |
+| 2026-12-21 | §4.3 system 规则补：每步必须有操作界面的动作、勿连续多步只输出 `say`；终端先看当前输入行、残留或 `command not found` 先 `press ctrl+u` 再整条输入；PDF 用 `PDFKit` JXA 或用「预览」；TextEdit `cmd+s` 保存与查找替换收尾；Numbers 应用名 `Numbers Creator Studio`、已有 `.xlsx` 改后须「文件」>「导出为」>「Excel…」→「保存…」→ `cmd+shift+g` →「导出」→「替换」、新建工作表用「插入」>「工作表」勿点「复制工作表」、合计用公式勿心算、时长按天存储用 `=D3*24*F3`、公式错误时直接 `type` 新公式；§6「静默步」改为「没有 `say` 之外的有效动作行」（只回 `say` 也计入），同步 §6 容错表与 §3 容错行；`Loop` 新增 `StepContext.sawNonSayAction`；§13 自检 605 项；`PromptChecks` / `LoopChecks` 补对应断言 | arenabench 第二轮复盘（6/12，falseDone 1）：Numbers 三例均未把改动导出写回原 `.xlsx`，`unique-names` 已填对却 verify 失败；`time-product` 脑算公式被报「公式错误」后反复点单元格；`netincome` 大量只发 `say`、误点「复制工作表」且心算求和错误；`textedit-replace-text` 替换后连点「全部」且从未 `cmd+s`；`secret-path-clipboard` 重复 `type` 把命令叠加成 `command not found`；`authors-table` 无 `pdftotext` 时反复 `say` 且 `open "Numbers"` 解析失败 |
+| 2026-12-21 | §4.3 system 规则把 Numbers 导出改为终端 `osascript -e 'tell application "Numbers Creator Studio" to export front document to POSIX file "/完整路径/文件名.xlsx" as Microsoft Excel'` 一次导出覆盖（保留菜单路径作为备选），明确 `cmd+s` 不会写回 `.xlsx` 且填好单元格或只按过 `cmd+s` 不得 `done`；终端规则改为已显示完整命令只按 `press enter`、空输入行勿按 `ctrl+u`、`for>`/引号未闭合等续行提示先 `press ctrl+c`、只有 `command not found` 残留时才清行并把 `type` + `press enter` 放同一步；`done` 校验要求本地文件保存/导出证据且 Numbers 任务只有 `cmd+s` 时 `reject`；`Loop` 对任务文本含 `xlsx`/`excel` 的校验驳回追加 Numbers 导出提示；`OpenTarget` 补本地化系统应用别名（`终端`/`Terminal`、`文本编辑`、`预览`、`计算器`、`备忘录`）；§6 静默步含仅 `say` 的步；§7.1 / §7.4 同步；§13 自检 612 项；`PromptChecks` / `LoopChecks` 补对应断言 | arenabench 第二轮复盘（基线 6/12，`falseDone=1`）：Numbers 三例均未把改动导出写回原 `.xlsx`，`unique-names` 已填对却 verify 失败；`time-product` 公式报「公式错误」后反复点单元格；`netincome` 大量只发 `say`、误点「复制工作表」且心算错误；`textedit-replace-text` 替换后连点「全部」且从未 `cmd+s`；`secret-path-clipboard` 重复 `type` 把命令叠加成 `command not found`；`authors-table` 无 `pdftotext` 时反复 `say` 且 `open "Numbers"` 解析失败；回测中 `ctrl+u` 指引过强导致终端的访达用例连续 `ctrl+u` 触发无进展守卫，已改为仅在有残留文字时清行并支持 `ctrl+c` 退出续行提示，回测 8/12、`falseDone=0`、无回归 |
 
-| 2026-12-21 | §4.3 system 规则补：Numbers 修改已有 `.xlsx` 优先终端 `osascript` 确认文档、`set value of cell` 直写单元格并 `export` 覆盖（不要逐格点击界面）；填完表格前勿切终端、填好并提交后下一步才 `open "终端"` 导出、勿反复点已填单元格/按 enter/用 `cmd+s`；时间列 SUM 报「公式错误」时用 `SUM(HOUR(...))+SUM(MINUTE(...))/60` 乘时薪或直接填数值、勿改无关汇总单元格；新建工作表用最顶部菜单栏「插入」>「工作表」并取消标题行/标题列；公式显示数值或「公式结果」即生效、勿再点单元格或公式栏「好」；TextEdit 查找栏先展开「替换」，上方搜索框/下方「替换为」框用 `type #N` 整值写入、勿写反或叠加；`Loop` 静默步后前置「下一步必须输出界面动作」提示，新增两步交替重复（`A→B→A→B` 达 `no_progress_limit`）收尾提示（仅提示、不终止）；§4.7 / §6 / §11 同步；§13 自检 629 项；`PromptChecks` / `LoopChecks` 补对应断言 | fullbench 第三轮复盘：基线 8/12、`falseDone=0`，Numbers 三例仍 `verify failed`（模型在单元格/公式栏交替点击、未切终端导出），`authors-table` 的 `setup` 因 `osascript quit saving no` 在有未保存文档时挂起 15 s 超时；修复为 `pkill -9` 清理后回测 8/12、`falseDone=0`、无回归，`textedit-replace-text` 一度因模型把 `text` 写入「替换为」框并叠加成 `testtest` 回归，补 TextEdit 查找栏字段顺序提示后恢复通过 |
+| 2026-12-21 | §4.3 system 规则补：Numbers 修改已有 `.xlsx` 优先终端 `osascript` 确认文档、`set value of cell` 直写单元格并 `export` 覆盖（不要逐格点击界面）；填完表格前勿切终端、填好并提交后下一步才 `open "终端"` 导出、勿反复点已填单元格/按 enter/用 `cmd+s`；时间列 SUM 报「公式错误」时用 `SUM(HOUR(...))+SUM(MINUTE(...))/60` 乘时薪或直接填数值、勿改无关汇总单元格；新建工作表用最顶部菜单栏「插入」>「工作表」并取消标题行/标题列；公式显示数值或「公式结果」即生效、勿再点单元格或公式栏「好」；TextEdit 查找栏先展开「替换」，上方搜索框/下方「替换为」框用 `type #N` 整值写入、勿写反或叠加；`Loop` 静默步后前置「下一步必须输出界面动作」提示，新增两步交替重复（`A→B→A→B` 达 `no_progress_limit`）收尾提示（仅提示、不终止）；§4.7 / §6 / §11 同步；§13 自检 629 项；`PromptChecks` / `LoopChecks` 补对应断言 | arenabench 第三轮复盘：基线 8/12、`falseDone=0`，Numbers 三例仍 `verify failed`（模型在单元格/公式栏交替点击、未切终端导出），`authors-table` 的 `setup` 因 `osascript quit saving no` 在有未保存文档时挂起 15 s 超时；修复为 `pkill -9` 清理后回测 8/12、`falseDone=0`、无回归，`textedit-replace-text` 一度因模型把 `text` 写入「替换为」框并叠加成 `testtest` 回归，补 TextEdit 查找栏字段顺序提示后恢复通过 |
 | 2026-12-21 | §7.1 / §8.4 补充 `open` 的激活语义：开启激活时打开回调后用 `activate(options: [.activateAllWindows])` 把目标应用拉到前台，并等待目标 PID 成为前台（最多 1.5 s + 200 ms）后才返回；§13 自检保持 629 项 | 第四轮 Numbers/作者表定向优化中，`open "终端"` 返回时下一帧有时仍显示 Numbers，导致模型继续操作旧窗口；该激活等待保留，其余未带来通过率提升的 Prompt / Loop / manifest 改动已回退 |
-| 2026-12-22 | §4.2 新增终端前台窗口 `textarea` 特例：frame 先裁剪到 `frame.mapping.display` 可见范围再换算截图坐标，`value` 保留末尾最多 4000 字符（不再按 60 字符截断）；§7.4 同步；§4.3 system 规则把 PDF 读取改为终端一条 `for` 命令一次读取目录内全部 PDF（`ObjC.import("PDFKit")`、前 13 行与邮箱行 `awk` 过滤、`$f` 放单引号外、第一作者取作者行最左姓名、邮箱按拼音对应、textarea 约 4000 字符不滚动终端）；Numbers 新建/修改 `.xlsx` 改为直接在终端 `osascript` 一步建表（`make new document`、`set value of cell "A1"/"B1"/"C1"` 表头、`A2` 起数据、`export d`）并写完整单位、导出无输出即成功直接 `done`；`verifyTemplate` 补「未指定条目数量时以动作记录实际读取并写入/导出的条目数为准，不得脑补」；§13 自检 631 项；`PromptChecks` 同步断言 | fullbench 第七轮 `osw-authors-table` 复盘：Terminal 的 `AXTextArea` frame 顶部越界导致文本区不进元素表、模型只能截图读小字；旧窗口与会话恢复污染终端与 Numbers 状态；JXA 模板缺 `ObjC.import`、第一作者取错、单位简写、Numbers 导出 xlsx 行偏移与 verify 误判导致长期失败；修复后单测 3/3、全量 9/9 通过、`falseDone=0` |
-| 2026-12-22 | §4.2 浏览器元素表过滤改为按窗口过滤（含 `AXWebArea` 的窗口只留网页子树、无网页的原生保存/打印窗口保留全量、有焦点窗口时丢弃后台窗口）；§4.3 补 Chrome 地址栏/密码页/保存 PDF、TextEdit 保存/对齐/字体/导出 PDF、终端安全递归复制与作者表读完立即导出等 system 规则说明；§15 本行 | fullbench 第八轮：Chrome 密码与网页导出 PDF 因原生保存窗口不含 `AXWebArea` 被过滤掉、地址栏不在元素表而失败；TextEdit 保存/对齐/字体/导出 PDF 与终端 `find -exec ... \;` 转义、作者表读完后只 `say` 等提示词缺口导致 8 个用例失败，回测由 11/19 提升到 16/19、`falseDone=0` |
-| 2026-12-28 | 新增 `transport.endpoint`、`transport.cloud.base_url`、`transport.cloud.model` 与统一端点解析 `ResolvedEndpoint`；cloud 请求 `{cloud.base_url}/chat/completions` 并带 `Authorization: Bearer <GAMMA_SKYDIVE_CLOUD_API_KEY>` 与 `model`，local 保持 `{base_url}/v1/chat/completions` 不发送 `model`；缺 key 建立客户端前报错退出；`doctor` cloud 模式显示 endpoint/模型/api key 状态且不探测 healthz/readyz，`config check` 打印 active endpoint 与 base_url/model 且不打印 key；`fullbench` cloud 模式跳过 `/readyz`；`ChatRequest` 新增可选 `model`；统一调用方（`run` / `bench` / `bench --full` / `doctor` / `config check` / 悬浮壳）；§3.1 / §4.3 / §5.1 / §10 / §13 同步；自检 686 项 | 日常开发需要在私有化 local 网关与 OpenAI 兼容云端之间按配置切换，同时不把 API key 写入配置文件或日志 |
+| 2026-12-22 | §4.2 新增终端前台窗口 `textarea` 特例：frame 先裁剪到 `frame.mapping.display` 可见范围再换算截图坐标，`value` 保留末尾最多 4000 字符（不再按 60 字符截断）；§7.4 同步；§4.3 system 规则把 PDF 读取改为终端一条 `for` 命令一次读取目录内全部 PDF（`ObjC.import("PDFKit")`、前 13 行与邮箱行 `awk` 过滤、`$f` 放单引号外、第一作者取作者行最左姓名、邮箱按拼音对应、textarea 约 4000 字符不滚动终端）；Numbers 新建/修改 `.xlsx` 改为直接在终端 `osascript` 一步建表（`make new document`、`set value of cell "A1"/"B1"/"C1"` 表头、`A2` 起数据、`export d`）并写完整单位、导出无输出即成功直接 `done`；`verifyTemplate` 补「未指定条目数量时以动作记录实际读取并写入/导出的条目数为准，不得脑补」；§13 自检 631 项；`PromptChecks` 同步断言 | arenabench 第七轮 `osw-authors-table` 复盘：Terminal 的 `AXTextArea` frame 顶部越界导致文本区不进元素表、模型只能截图读小字；旧窗口与会话恢复污染终端与 Numbers 状态；JXA 模板缺 `ObjC.import`、第一作者取错、单位简写、Numbers 导出 xlsx 行偏移与 verify 误判导致长期失败；修复后单测 3/3、全量 9/9 通过、`falseDone=0` |
+| 2026-12-22 | §4.2 浏览器元素表过滤改为按窗口过滤（含 `AXWebArea` 的窗口只留网页子树、无网页的原生保存/打印窗口保留全量、有焦点窗口时丢弃后台窗口）；§4.3 补 Chrome 地址栏/密码页/保存 PDF、TextEdit 保存/对齐/字体/导出 PDF、终端安全递归复制与作者表读完立即导出等 system 规则说明；§15 本行 | arenabench 第八轮：Chrome 密码与网页导出 PDF 因原生保存窗口不含 `AXWebArea` 被过滤掉、地址栏不在元素表而失败；TextEdit 保存/对齐/字体/导出 PDF 与终端 `find -exec ... \;` 转义、作者表读完后只 `say` 等提示词缺口导致 8 个用例失败，回测由 11/19 提升到 16/19、`falseDone=0` |
+| 2026-12-28 | 新增 `transport.endpoint`、`transport.cloud.base_url`、`transport.cloud.model` 与统一端点解析 `ResolvedEndpoint`；cloud 请求 `{cloud.base_url}/chat/completions` 并带 `Authorization: Bearer <GAMMA_SKYDIVE_CLOUD_API_KEY>` 与 `model`，local 保持 `{base_url}/v1/chat/completions` 不发送 `model`；缺 key 建立客户端前报错退出；`doctor` cloud 模式显示 endpoint/模型/api key 状态且不探测 healthz/readyz，`config check` 打印 active endpoint 与 base_url/model 且不打印 key；`arenabench` cloud 模式跳过 `/readyz`；`ChatRequest` 新增可选 `model`；统一调用方（`run` / `bench` / `bench --arena` / `doctor` / `config check` / 悬浮壳）；§3.1 / §4.3 / §5.1 / §10 / §13 同步；自检 686 项 | 日常开发需要在私有化 local 网关与 OpenAI 兼容云端之间按配置切换，同时不把 API key 写入配置文件或日志 |
+| 2026-12-28 | 完整任务套件统一命名为 arenabench：目录迁至 `bench/arenabench/`，文档更名 `docs/arenabench-cases.md`，Swift 类型改为 `ArenaBench*`、执行器改为 `ArenaBenchRunner.swift`，CLI 改为 `bench --arena`（移除旧入口），`bench/run.sh` 改为 `--arena-only`；§2 拓扑、§3 目录与 CLI、§5.1、§13/§14 同步；自检 688 项 | 与 stepbench 并列命名完整任务套件，清理过期引用 |

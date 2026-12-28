@@ -345,7 +345,7 @@ data: [DONE]
 
 ### 6.2 提示词与文法变更
 
-`Prompt.swift`、`ActionsGrammar.swift` 与 `prompt.*` 配置的改动视为架构性变更：须同步更新 `docs/client-skeleton.md` 并跑 `docs/bench.md` 的 stepbench/fullbench 评测。
+`Prompt.swift`、`ActionsGrammar.swift` 与 `prompt.*` 配置的改动视为架构性变更：须同步更新 `docs/client-skeleton.md` 并跑 `docs/bench.md` 的 stepbench/arenabench 评测。
 
 ## 7. 规划与验证调用（已迁客户端）
 
@@ -439,7 +439,7 @@ data: [DONE]
 | 灰度 | 新旧模型版本并行，对比成功率与步数 |
 | Spark 实机 | 按 §13.6 清单验收：冷启动、直连、带图请求、持续负载、拔插网线、重启 |
 
-评测指标（由客户端 bench/fullbench 统计）：任务成功率、平均步数、单步 p95、`done` 驳回率、无进展终止率、TTFT p95。
+评测指标（由客户端 bench/arenabench 统计）：任务成功率、平均步数、单步 p95、`done` 驳回率、无进展终止率、TTFT p95。
 
 客户端 `docs/bench.md` 的 manifest 可作为黄金集的冒烟子集：改模型后先跑 bench，再跑全量回放。
 
@@ -626,3 +626,4 @@ WantedBy=multi-user.target
 | 2026-12-18 | §4.2 / §5.3 / §6 / §6.1 同步客户端 `prompt.max_tokens` 默认值 320 → 512（动作生成输出上限、token 预算输出上限） | 客户端多条目 `say` 总结被 320 token 截断导致空回复，客户端默认值上调后跨端参数引用保持一致 |
 | 2026-12-18 | §7 同步客户端 `done` 校验的 `actions` 取会话动作尾部 24 条（原 8 条） | 跨应用多步骤任务中 8 条动作记录看不到早期步骤，客户端扩到 24 条后文档引用保持一致 |
 | 2026-12-28 | §4.2 `model` 字段说明补充客户端端点差异（local 不发送、cloud 发送 `transport.cloud.model`） | 客户端新增可切换云端点后，跨端文档注明字段来源，服务端白名单与行为不变 |
+| 2026-12-28 | 客户端完整任务基准更名为 arenabench：§6.2、§12 的评测引用同步改为 arenabench | 与客户端 `docs/bench.md` 的 stepbench / arenabench 命名保持一致 |

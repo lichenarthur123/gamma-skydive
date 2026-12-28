@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Client bench suite: stepbench (frozen observations) + fullbench (whole tasks).
-# Contract: docs/bench.md §5.1.
+# Client bench suite: stepbench (frozen observations) + arenabench (whole tasks).
+# Contract: docs/bench.md §5.3.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -10,18 +10,18 @@ MODE=""
 YES=0
 CONFIG=""
 STEP_ONLY=0
-FULL_ONLY=0
+ARENA_ONLY=0
 
 usage() {
     cat <<'EOF'
 usage: bench/run.sh [options]
 
   --runs N        stepbench repetitions (default 3)
-  --mode MODE     fullbench mode: dry_run or drive (default: skip fullbench)
+  --mode MODE     arenabench mode: dry_run or drive (default: skip arenabench)
   --yes           consent to real input injection; required with --mode drive
   --config PATH   client config file
   --step-only     run stepbench only
-  --full-only     run fullbench only (requires --mode drive --yes)
+  --arena-only    run arenabench only (requires --mode drive --yes)
   -h, --help      show this help
 EOF
 }
@@ -40,7 +40,7 @@ while [ $# -gt 0 ]; do
         --yes) YES=1; shift;;
         --config) need_value "$1" "$#"; CONFIG="$2"; shift 2;;
         --step-only) STEP_ONLY=1; shift;;
-        --full-only) FULL_ONLY=1; shift;;
+        --arena-only) ARENA_ONLY=1; shift;;
         -h|--help) usage; exit 0;;
         *) echo "unknown option: $1" >&2; usage >&2; exit 2;;
     esac
@@ -51,16 +51,16 @@ if ! [[ "$RUNS" =~ ^[0-9]+$ ]] || [ "$RUNS" -lt 1 ]; then
     exit 2
 fi
 
-if [ "$STEP_ONLY" -eq 1 ] && [ "$FULL_ONLY" -eq 1 ]; then
-    echo "--step-only and --full-only are mutually exclusive" >&2
+if [ "$STEP_ONLY" -eq 1 ] && [ "$ARENA_ONLY" -eq 1 ]; then
+    echo "--step-only and --arena-only are mutually exclusive" >&2
     exit 2
 fi
 if [ "$MODE" != "" ] && [ "$MODE" != "dry_run" ] && [ "$MODE" != "drive" ]; then
     echo "unknown mode: $MODE (expected dry_run or drive)" >&2
     exit 2
 fi
-if [ "$FULL_ONLY" -eq 1 ] && { [ "$MODE" != "drive" ] || [ "$YES" -ne 1 ]; }; then
-    echo "fullbench requires --mode drive --yes" >&2
+if [ "$ARENA_ONLY" -eq 1 ] && { [ "$MODE" != "drive" ] || [ "$YES" -ne 1 ]; }; then
+    echo "arenabench requires --mode drive --yes" >&2
     exit 2
 fi
 
@@ -79,11 +79,11 @@ fi
 BIN="$(cd "$CLIENT" && swift build --show-bin-path)/gamma-skydive"
 
 step_status="SKIPPED"
-full_status="SKIPPED"
+arena_status="SKIPPED"
 step_rc=0
-full_rc=0
+arena_rc=0
 
-if [ "$FULL_ONLY" -eq 0 ]; then
+if [ "$ARENA_ONLY" -eq 0 ]; then
     echo
     echo "== stepbench =="
     "$BIN" bench --manifest "$ROOT/stepbench/manifest.json" --runs "$RUNS" \
@@ -94,27 +94,27 @@ fi
 
 if [ "$STEP_ONLY" -eq 0 ]; then
     echo
-    echo "== fullbench =="
+    echo "== arenabench =="
     if [ "$MODE" = "drive" ] && [ "$YES" -eq 1 ]; then
-        "$BIN" bench --full --manifest "$ROOT/fullbench/manifest.json" \
+        "$BIN" bench --arena --manifest "$ROOT/arenabench/manifest.json" \
             --mode drive --yes --runs 1 ${config_args[@]+"${config_args[@]}"}
-        full_rc=$?
-        if [ "$full_rc" -eq 0 ]; then full_status="PASS"; else full_status="FAIL"; fi
+        arena_rc=$?
+        if [ "$arena_rc" -eq 0 ]; then arena_status="PASS"; else arena_status="FAIL"; fi
     else
-        echo "skipped: fullbench injects real input; run with --mode drive --yes"
+        echo "skipped: arenabench injects real input; run with --mode drive --yes"
     fi
 fi
 
 echo
 echo "== conclusion =="
 echo "stepbench: $step_status"
-echo "fullbench: $full_status"
-if [ "$step_rc" -ne 0 ] || [ "$full_rc" -ne 0 ]; then
+echo "arenabench: $arena_status"
+if [ "$step_rc" -ne 0 ] || [ "$arena_rc" -ne 0 ]; then
     echo "result: FAIL"
     exit 1
 fi
-if [ "$full_status" = "SKIPPED" ]; then
-    echo "result: PARTIAL (fullbench was not run)"
+if [ "$arena_status" = "SKIPPED" ]; then
+    echo "result: PARTIAL (arenabench was not run)"
     exit 0
 fi
 echo "result: PASS"

@@ -63,82 +63,93 @@ func benchChecks() {
     check.expectEqual(BenchStats.percentile([10, 20, 30, 40], 0.9), 40, "p90")
     check.expectEqual(BenchStats.percentile([], 0.5), 0, "empty percentile")
 
-    let fullJSON = #"""
-    {"name":"client-full","cases":[{"name":"textedit-hello",
+    let arenaJSON = #"""
+    {"name":"client-arenabench","cases":[{"name":"textedit-hello",
     "task":"在 TextEdit 输入 hello","app":"TextEdit","maxSteps":12,
     "expect":{"outcome":"done","reasonContains":"hello"}}]}
     """#
-    if let full = try? JSONDecoder().decode(FullBenchManifest.self, from: Data(fullJSON.utf8)) {
-        check.expectEqual(full.name, "client-full", "full manifest name")
-        check.expectEqual(full.cases.count, 1, "full manifest case count")
-        check.expectEqual(full.cases.first?.app, "TextEdit", "full case app")
-        check.expectEqual(full.cases.first?.maxSteps, 12, "full case max steps")
-        check.expectEqual(full.cases.first?.expect.reasonContains, "hello", "full expect reason")
+    if let arena = try? JSONDecoder().decode(ArenaBenchManifest.self, from: Data(arenaJSON.utf8)) {
+        check.expectEqual(arena.name, "client-arenabench", "arena manifest name")
+        check.expectEqual(arena.cases.count, 1, "arena manifest case count")
+        check.expectEqual(arena.cases.first?.app, "TextEdit", "arena case app")
+        check.expectEqual(arena.cases.first?.maxSteps, 12, "arena case max steps")
+        check.expectEqual(arena.cases.first?.expect.reasonContains, "hello", "arena expect reason")
     } else {
-        check.expect(false, "full manifest decode")
+        check.expect(false, "arena manifest decode")
     }
 
-    check.expect(FullBenchScorer.score(outcome: "done", reason: "已输入 hello",
-                                       expectation: FullBenchExpectation(outcome: "done", reasonContains: "hello")).pass,
-                 "full outcome and reason match")
-    check.expect(!FullBenchScorer.score(outcome: "failed", reason: "x",
-                                        expectation: FullBenchExpectation(outcome: "done")).pass,
-                 "full outcome mismatch")
-    check.expect(!FullBenchScorer.score(outcome: "done", reason: "已输入 hi",
-                                        expectation: FullBenchExpectation(outcome: "done", reasonContains: "hello")).pass,
-                 "full reason mismatch")
+    check.expect(ArenaBenchScorer.score(outcome: "done", reason: "已输入 hello",
+                                       expectation: ArenaBenchExpectation(outcome: "done", reasonContains: "hello")).pass,
+                 "arena outcome and reason match")
+    check.expect(!ArenaBenchScorer.score(outcome: "failed", reason: "x",
+                                        expectation: ArenaBenchExpectation(outcome: "done")).pass,
+                 "arena outcome mismatch")
+    check.expect(!ArenaBenchScorer.score(outcome: "done", reason: "已输入 hi",
+                                        expectation: ArenaBenchExpectation(outcome: "done", reasonContains: "hello")).pass,
+                 "arena reason mismatch")
 
-    let fullReport = FullBenchReport(manifest: "m", mode: "dry_run", runs: 1, passed: 1, total: 1,
-                                     results: [FullBenchRunResult(scenario: "c", run: 1, pass: true,
+    let arenaReport = ArenaBenchReport(manifest: "m", mode: "dry_run", runs: 1, passed: 1, total: 1,
+                                     results: [ArenaBenchRunResult(scenario: "c", run: 1, pass: true,
                                                                   outcome: "done", steps: 2,
                                                                   reason: "ok", elapsedMS: 10)])
-    let encoded = String(data: try! JSONEncoder().encode(fullReport), encoding: .utf8) ?? ""
-    check.expect(encoded.contains("\"case\""), "full report encodes case key")
-    check.expect(encoded.contains("\"falseDone\""), "full report encodes false done")
+    let encoded = String(data: try! JSONEncoder().encode(arenaReport), encoding: .utf8) ?? ""
+    check.expect(encoded.contains("\"case\""), "arena report encodes case key")
+    check.expect(encoded.contains("\"falseDone\""), "arena report encodes false done")
 
     let verifyJSON = #"""
     {"name":"verify","cases":[{"name":"file","task":"t",
     "setup":["true"],"teardown":["true"],
     "verify":{"command":"test -f /tmp/x","timeoutMs":5000},"expect":{}}]}
     """#
-    if let m = try? JSONDecoder().decode(FullBenchManifest.self, from: Data(verifyJSON.utf8)) {
-        check.expectEqual(m.cases.first?.verify?.command, "test -f /tmp/x", "full verify command")
-        check.expectEqual(m.cases.first?.verify?.timeoutMs, 5000, "full verify timeout")
-        check.expectEqual(m.cases.first?.setup?.count, 1, "full setup count")
-        check.expectEqual(m.cases.first?.teardown?.count, 1, "full teardown count")
-        check.expectEqual(m.cases.first?.expect.outcome, nil, "full outcome optional")
-        check.expect((try? FullBenchManifest.validate(m)) != nil, "verify-only manifest validates")
+    if let m = try? JSONDecoder().decode(ArenaBenchManifest.self, from: Data(verifyJSON.utf8)) {
+        check.expectEqual(m.cases.first?.verify?.command, "test -f /tmp/x", "arena verify command")
+        check.expectEqual(m.cases.first?.verify?.timeoutMs, 5000, "arena verify timeout")
+        check.expectEqual(m.cases.first?.setup?.count, 1, "arena setup count")
+        check.expectEqual(m.cases.first?.teardown?.count, 1, "arena teardown count")
+        check.expectEqual(m.cases.first?.expect.outcome, nil, "arena outcome optional")
+        check.expect((try? ArenaBenchManifest.validate(m)) != nil, "verify-only manifest validates")
     } else {
         check.expect(false, "verify manifest decode")
     }
 
-    check.expect((try? FullBenchManifest.validate(FullBenchManifest(name: "x", cases: [
-        FullBenchCase(name: "c", task: "t"),
+    check.expect((try? ArenaBenchManifest.validate(ArenaBenchManifest(name: "x", cases: [
+        ArenaBenchCase(name: "c", task: "t"),
     ]))) == nil, "case needs outcome or verify")
 
-    check.expect((try? FullBenchManifest.validate(FullBenchManifest(name: "x", cases: [
-        FullBenchCase(name: "c", task: "t", expect: FullBenchExpectation(outcome: "nope")),
+    check.expect((try? ArenaBenchManifest.validate(ArenaBenchManifest(name: "x", cases: [
+        ArenaBenchCase(name: "c", task: "t", expect: ArenaBenchExpectation(outcome: "nope")),
     ]))) == nil, "unknown outcome rejected")
 
-    check.expect((try? FullBenchManifest.validate(FullBenchManifest(name: "x", cases: [
-        FullBenchCase(name: "c", task: "t", verify: FullBenchVerify(command: " ")),
+    check.expect((try? ArenaBenchManifest.validate(ArenaBenchManifest(name: "x", cases: [
+        ArenaBenchCase(name: "c", task: "t", verify: ArenaBenchVerify(command: " ")),
     ]))) == nil, "empty verify command rejected")
 
-    check.expect(FullBenchScorer.score(outcome: "done", reason: "x",
-                                       expectation: FullBenchExpectation(), verified: true).pass,
+    check.expect(ArenaBenchScorer.score(outcome: "done", reason: "x",
+                                       expectation: ArenaBenchExpectation(), verified: true).pass,
                  "verified pass without outcome")
-    check.expect(!FullBenchScorer.score(outcome: "done", reason: "x",
-                                        expectation: FullBenchExpectation(), verified: false).pass,
+    check.expect(!ArenaBenchScorer.score(outcome: "done", reason: "x",
+                                        expectation: ArenaBenchExpectation(), verified: false).pass,
                  "verified fail")
-    check.expect(!FullBenchScorer.score(outcome: "failed", reason: "x",
-                                        expectation: FullBenchExpectation(outcome: "done"),
+    check.expect(!ArenaBenchScorer.score(outcome: "failed", reason: "x",
+                                        expectation: ArenaBenchExpectation(outcome: "done"),
                                         verified: true).pass,
                  "outcome constraint applies with verify")
-    check.expect(!FullBenchScorer.score(outcome: "done", reason: "x",
-                                        expectation: FullBenchExpectation()).pass,
+    check.expect(!ArenaBenchScorer.score(outcome: "done", reason: "x",
+                                        expectation: ArenaBenchExpectation()).pass,
                  "no expectation fails")
-    check.expect(FullBenchRunResult(scenario: "c", run: 1, pass: false, outcome: "done",
+    check.expect(ArenaBenchRunResult(scenario: "c", run: 1, pass: false, outcome: "done",
                                     steps: 1, reason: "verify failed", elapsedMS: 1,
                                     verified: false, falseDone: true).falseDone,
                  "false done flag")
+
+    let repoRoot = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let manifestPath = repoRoot.appendingPathComponent("bench/arenabench/manifest.json").path
+    if let manifest = try? ArenaBenchManifest.load(path: manifestPath) {
+        check.expectEqual(manifest.name, "client-arenabench", "arenabench manifest name")
+        check.expectEqual(manifest.cases.count, 19, "arenabench manifest case count")
+    } else {
+        check.expect(false, "arenabench manifest loads")
+    }
 }
