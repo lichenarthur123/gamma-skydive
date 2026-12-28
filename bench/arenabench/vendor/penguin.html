@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="zh">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SkyDive-Arena A2 · 画路救企鹅</title>
+<style>
+html,body{margin:0;height:100%;background:#0b101d;overflow:hidden}
+#wrap{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+#stage{position:relative;width:min(100vw,calc(100vh * 1000 / 560));aspect-ratio:1000 / 560;background:#000;overflow:hidden}
+#done{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:rgba(8,12,24,.86);color:#fff;font:600 30px system-ui,sans-serif;z-index:50;text-align:center;padding:24px}
+#done.show{display:flex}
+#done small{font:500 17px/1.5 system-ui,sans-serif;opacity:.85}
+</style>
+<body>
+<div id="wrap"><div id="stage"></div></div>
+<div id="done"></div>
+<script>
+window.__arenaLogs = [];
+window.Arena = { register: function (id, factory) { window.__arenaFactory = factory; } };
+</script>
+<script src="penguin.js"></script>
+<script>
+(function () {
+  'use strict';
+  var qs = new URLSearchParams(location.search);
+  var lang = qs.get('lang') === 'en' ? 'en' : 'zh';
+  var t = function (zh, en) { return lang === 'zh' ? zh : en; };
+  var level = Math.max(1, Math.min(5, +(qs.get('level') || 1) | 0));
+  var seed = qs.get('seed') || 'bench-arena-v1';
+  var player = qs.get('role') === 'agent' ? 'agent' : 'human';
+
+  function cyrb53(str, s) {
+    var h1 = 0xdeadbeef ^ (s || 0), h2 = 0x41c6ce57 ^ (s || 0);
+    for (var i = 0, ch; i < str.length; i++) {
+      ch = str.charCodeAt(i);
+      h1 = Math.imul(h1 ^ ch, 2654435761);
+      h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507);
+    h1 ^= Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507);
+    h2 ^= Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return 4294967296 * (2097151 & h2) + (h1 >>> 0);
+  }
+  function mulberry32(a) {
+    return function () {
+      a |= 0; a = a + 0x6D2B79F5 | 0;
+      var x = Math.imul(a ^ a >>> 15, 1 | a);
+      x = x + Math.imul(x ^ x >>> 7, 61 | x) ^ x;
+      return ((x ^ x >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  var rand = mulberry32(cyrb53(seed + '/' + level, 17) % 4294967296);
+  var logs = window.__arenaLogs;
+  var root = document.getElementById('stage');
+  var done = document.getElementById('done');
+  var timers = new Set();
+  var cleanups = [];
+  var listeners = [];
+  var raf = 0;
+  var closed = false;
+  var finished = false;
+  var startedAt = new Date().toISOString();
+
+  function after(fn, ms) {
+    var id = setTimeout(function () { timers.delete(id); if (!closed) fn(); }, Math.max(0, ms || 0));
+    timers.add(id);
+    return id;
+  }
+  function on(el, type, fn, opts) {
+    el.addEventListener(type, fn, opts);
+    listeners.push([el, type, fn]);
+  }
+  function frame(fn) {
+    var loop = function (now) {
+      if (closed) return;
+      fn(now);
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+  }
+  function cleanup(fn) { if (typeof fn === 'function') cleanups.push(fn); }
+  function every(fn, ms) {
+    var id = setInterval(function () { if (!closed) fn(); }, ms);
+    timers.add(id);
+    return id;
+  }
+  function report(type, data) {
+    try {
+      fetch('/__log', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: type, data: data })
+      }).catch(function () {});
+    } catch (e) {}
+  }
+  function log(type, data) {
+    logs.push({ t: Date.now() - t0, type: type, data: data });
+    if (logs.length > 500) logs.shift();
+    report(type, data);
+  }
+  function finish(score, metrics, pass) {
+    if (finished) return;
+    finished = true;
+    var payload = {
+      id: 'penguin', level: level, lang: lang, player: player,
+      mode: 'single', seed: seed, seedBase: seed,
+      score: score, metrics: metrics || {}, pass: !!pass,
+      startedAt: startedAt, endedAt: new Date().toISOString(),
+      durationMs: Date.now() - t0, logs: logs.slice(-80)
+    };
+    fetch('/__result', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    }).catch(function () {});
+    var rows = Object.keys(payload.metrics).map(function (k) {
+      return '<div><small>' + String(k).replace(/[<>&]/g, '') + '：' + String(payload.metrics[k]).replace(/[<>&]/g, '') + '</small></div>';
+    }).join('');
+    done.innerHTML = '<div>' + (payload.pass ? t('过关', 'Passed') : t('未过关', 'Not passed')) +
+      ' · ' + score + ' / 1000</div>' + rows + '<small>' + t('本次运行结束，停止操作', 'Run complete. Stop operating.') + '</small>';
+    done.classList.add('show');
+  }
+  function invalidate() {}
+
+  var t0 = performance.now();
+  var g = {
+    root: root, level: level, lang: lang, t: t, advanced: false,
+    rand: rand, log: log, on: on, after: after, every: every,
+    frame: frame, finish: finish, cleanup: cleanup, invalidate: invalidate,
+    sound: null, output: null
+  };
+  window.addEventListener('error', function (e) {
+    log('error', { message: String(e.message || e.error) });
+  });
+  try {
+    if (typeof window.__arenaFactory === 'function') window.__arenaFactory(g);
+    var r = root.getBoundingClientRect();
+    report('geometry', {
+      innerW: window.innerWidth, innerH: window.innerHeight, dpr: window.devicePixelRatio,
+      screenX: window.screenX, screenY: window.screenY, outerW: window.outerWidth, outerH: window.outerHeight,
+      rect: { l: r.left, t: r.top, w: r.width, h: r.height }
+    });
+  } catch (e) {
+    log('boot-error', { message: String(e && e.stack || e) });
+    done.textContent = '加载失败：' + (e && e.message || e);
+    done.classList.add('show');
+  }
+  window.addEventListener('pagehide', function () {
+    closed = true;
+    cancelAnimationFrame(raf);
+    timers.forEach(function (id) { clearTimeout(id); clearInterval(id); });
+    cleanups.forEach(function (fn) { try { fn(); } catch (e) {} });
+  });
+})();
+</script>
+</body>
+</html>
