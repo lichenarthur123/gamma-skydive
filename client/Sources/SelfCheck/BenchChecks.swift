@@ -74,6 +74,7 @@ func benchChecks() {
         check.expectEqual(arena.cases.first?.app, "TextEdit", "arena case app")
         check.expectEqual(arena.cases.first?.maxSteps, 12, "arena case max steps")
         check.expectEqual(arena.cases.first?.expect.reasonContains, "hello", "arena expect reason")
+        check.expectEqual(arena.cases.first?.eventLog, nil, "arena event_log defaults nil")
     } else {
         check.expect(false, "arena manifest decode")
     }
@@ -142,6 +143,196 @@ func benchChecks() {
                                     verified: false, falseDone: true).falseDone,
                  "false done flag")
 
+    let eventJSON = #"""
+    {"name":"events","cases":[{"name":"ev","task":"t",
+    "event_log":"~/x/result.json.log","setup":["true"],
+    "expect":{"outcome":"done"}}]}
+    """#
+    if let m = try? JSONDecoder().decode(ArenaBenchManifest.self, from: Data(eventJSON.utf8)) {
+        check.expectEqual(m.cases.first?.eventLog, "~/x/result.json.log", "arena event_log decodes")
+        check.expect((try? ArenaBenchManifest.validate(m)) != nil, "event_log manifest validates")
+    } else {
+        check.expect(false, "event_log manifest decode")
+    }
+    check.expect((try? ArenaBenchManifest.validate(ArenaBenchManifest(name: "x", cases: [
+        ArenaBenchCase(name: "c", task: "t", eventLog: "  ",
+                       expect: ArenaBenchExpectation(outcome: "done")),
+    ]))) == nil, "empty event_log rejected")
+    check.expect((try? ArenaBenchManifest.validate(ArenaBenchManifest(name: "x", cases: [
+        ArenaBenchCase(name: "c", task: "t", eventLog: "events.log",
+                       expect: ArenaBenchExpectation(outcome: "done")),
+    ]))) != nil, "event_log with path validates")
+
+    check.expectEqual(
+        BenchEvents.resolveLogPath("~/Library/Caches/a/r.log", manifestDirectory: "/m",
+                                   environment: ["HOME": "/Users/tester"]),
+        "/Users/tester/Library/Caches/a/r.log", "event log tilde resolves from HOME")
+    check.expectEqual(
+        BenchEvents.resolveLogPath("$HOME/r.log", manifestDirectory: "/m",
+                                   environment: ["HOME": "/tmp/h"]),
+        "/tmp/h/r.log", "event log $VAR resolves")
+    check.expectEqual(
+        BenchEvents.resolveLogPath("${ARENA}/r.log", manifestDirectory: "/m",
+                                   environment: ["ARENA": "/var/arena"]),
+        "/var/arena/r.log", "event log ${VAR} resolves")
+    check.expectEqual(
+        BenchEvents.resolveLogPath("/abs/events.log", manifestDirectory: "/m",
+                                   environment: [:]),
+        "/abs/events.log", "event log absolute path stays")
+    check.expectEqual(
+        BenchEvents.resolveLogPath("tmp/events.log", manifestDirectory: "/repo/bench/arenabench",
+                                   environment: [:]),
+        "/repo/bench/arenabench/tmp/events.log", "event log relative path resolves against manifest")
+
+    check.expectEqual(
+        BenchEvents.describe(line: #"{"type":"splash","data":{"x":120,"lives":4,"t":3.5}}"#),
+        "落水，剩余生命 4", "event splash nested data")
+    check.expectEqual(
+        BenchEvents.describe(line: #"{"type":"splash","lives":4}"#),
+        "落水，剩余生命 4", "event splash flat data")
+    check.expectEqual(
+        BenchEvents.describe(line: #"{"type":"splash","data":{"x":1}}"#),
+        "落水", "event splash without lives")
+    check.expectEqual(
+        BenchEvents.describe(line: #"{"type":"fish","data":{"got":3,"t":12.4}}"#),
+        "吃到鱼（累计 3）", "event fish count")
+    check.expectEqual(
+        BenchEvents.describe(line: #"{"type":"fish","data":{"got":3,"total":9}}"#),
+        "吃到鱼（3/9）", "event fish with total")
+    check.expectEqual(
+        BenchEvents.describe(line: #"{"type":"undo","data":{"ink":1200}}"#),
+        "已撤销上一笔，剩余墨水 1200", "event undo")
+    check.expectEqual(
+        BenchEvents.describe(line: #"{"type":"erase","data":{"ink":900}}"#),
+        "已擦除一笔，剩余墨水 900", "event erase")
+    check.expectEqual(
+        BenchEvents.describe(line: #"{"type":"stroke","data":{"len":640,"ink":1200,"n":12,"x0":300,"t":8.2}}"#),
+        "完成一笔（点数 12，长度 640，墨水 1200）", "event stroke")
+    check.expectEqual(
+        BenchEvents.describe(line: #"{"type":"stroke","data":{"x0":10,"t":1}}"#),
+        "完成一笔", "event stroke without details")
+    check.expectEqual(
+        BenchEvents.describe(line: #"{"type":"ink","data":{"ink":1200}}"#),
+        "剩余墨水 1200", "event ink")
+    check.expectEqual(
+        BenchEvents.describe(line: #"{"type":"ink","value":80}"#),
+        "剩余墨水 80", "event ink flat value")
+    check.expectEqual(
+        BenchEvents.describe(line: #"{"type":"ink","data":{}}"#),
+        "墨水变化", "event ink without amount")
+    check.expectEqual(
+        BenchEvents.describe(line: #"{"type":"end","data":{"win":true,"why":"home","score":900,"time":30.2,"inkUsed":0.4,"falls":0,"hits":0,"fish":3,"strokes":2}}"#),
+        "游戏结束（过关，原因 home，得分 900）", "event end win")
+    check.expectEqual(
+        BenchEvents.describe(line: #"{"type":"end","data":{"win":false,"why":"drown","score":0}}"#),
+        "游戏结束（未过关，原因 drown，得分 0）", "event end lose")
+    check.expectEqual(
+        BenchEvents.describe(line: #"{"type":"end","data":{}}"#),
+        "游戏结束", "event end empty")
+    check.expectEqual(
+        BenchEvents.describe(line: #"{"type":"icicle_hit","data":{"hits":2,"t":10.5}}"#),
+        "icicle_hit（hits=2）", "event unknown type skips time")
+    check.expectEqual(
+        BenchEvents.describe(line: #"{"type":"go","data":{"t":6.1}}"#),
+        "go", "event unknown type without fields")
+    check.expectEqual(
+        BenchEvents.describe(line: #"{"type":"custom","data":{"z":1,"a":"x","m":true,"b":2.5,"c":3,"d":4}}"#),
+        "custom（a=x，b=2.5，c=3，d=4）", "event unknown type sorts and caps fields")
+    check.expectEqual(
+        BenchEvents.describe(line: #"{"kind":"note","message":"hi"}"#),
+        "note（message=hi）", "event kind fallback")
+    check.expectEqual(
+        BenchEvents.describe(line: #"{"type":"error","data":{"message":"boom"}}"#),
+        "error（message=boom）", "event error message")
+    check.expectEqual(BenchEvents.describe(line: "{not json"), nil, "event invalid json ignored")
+    check.expectEqual(BenchEvents.describe(line: "   "), nil, "event blank line ignored")
+    check.expectEqual(BenchEvents.describe(line: "[1,2]"), nil, "event non-object ignored")
+    check.expectEqual(BenchEvents.describe(line: #"{"data":{"x":1}}"#), nil, "event missing type ignored")
+    check.expectEqual(BenchEvents.describe(line: #"{"type":"  "}"#), nil, "event empty type ignored")
+    check.expectEqual(BenchEvents.describe(line: #"{"type":5}"#), nil, "event non-string type ignored")
+    let longValue = String(repeating: "长", count: 120)
+    let longSummary = BenchEvents.describe(line: #"{"type":"long","data":{"text":"\#(longValue)"}}"#)
+    check.expectEqual(longSummary?.count, 80, "event summary truncated to limit")
+    check.expect(longSummary?.hasSuffix("…") == true, "event summary ends with ellipsis")
+
+    check.expectEqual(BenchEvents.merge([]), nil, "merge empty events is nil")
+    check.expectEqual(BenchEvents.merge(["", "  "]), nil, "merge blank events is nil")
+    check.expectEqual(BenchEvents.merge(["落水，剩余生命 4"]),
+                      "游戏事件：落水，剩余生命 4", "merge single event")
+    check.expectEqual(BenchEvents.merge(["a", "b", "c"]),
+                      "游戏事件：a；b；c", "merge joins with semicolons")
+    check.expectEqual(BenchEvents.merge(["e1", "e2", "e3", "e4", "e5", "e6", "e7", "e8"]),
+                      "游戏事件：e3；e4；e5；e6；e7；e8", "merge keeps newest six events")
+    let longEvents = (1...6).map { index in
+        "事件\(index)" + String(repeating: "x", count: 70)
+    }
+    let longMerged = BenchEvents.merge(longEvents) ?? ""
+    check.expect(longMerged.count <= 300, "merged events respect length cap")
+    check.expect(longMerged.contains("事件6"), "merged events drop oldest first")
+    check.expect(!longMerged.contains("事件1"), "merged events drop leading batch")
+
+    do {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("bench-events-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let file = tmp.appendingPathComponent("result.json.log")
+        let path = file.path
+        func append(_ text: String) -> Bool {
+            if !FileManager.default.fileExists(atPath: path) {
+                return (try? Data(text.utf8).write(to: file)) != nil
+            }
+            guard let handle = try? FileHandle(forWritingTo: file) else { return false }
+            defer { try? handle.close() }
+            do {
+                try handle.seekToEnd()
+                try handle.write(contentsOf: Data(text.utf8))
+                return true
+            } catch {
+                return false
+            }
+        }
+
+        let log = BenchEventLog(path: path)
+        check.expect(log.nextLines().isEmpty, "event log missing file yields nothing")
+
+        let strokeLine = #"{"type":"stroke","data":{"n":3}}"#
+        check.expect(append(strokeLine + "\n"), "event log create file")
+        check.expectEqual(log.nextLines(), [strokeLine], "event log reads first complete line")
+        check.expect(log.nextLines().isEmpty, "event log is incremental")
+
+        let endLine = #"{"type":"end","data":{}}"#
+        check.expect(append(endLine), "event log append partial line")
+        check.expect(log.nextLines().isEmpty, "event log buffers partial line")
+        check.expect(append("\n"), "event log complete partial line")
+        check.expectEqual(log.nextLines(), [endLine], "event log returns completed line")
+
+        check.expect(append("line-a\r\nline-b\r\n\n  \n"), "event log append batch")
+        check.expectEqual(log.nextLines(), ["line-a", "line-b"], "event log splits crlf and skips blanks")
+
+        let undoLine = #"{"type":"undo"}"#
+        check.expect((try? Data((undoLine + "\n").utf8).write(to: file)) != nil, "event log truncate")
+        check.expectEqual(log.nextLines(), [undoLine], "event log resets offset after truncation")
+
+        let tailFile = tmp.appendingPathComponent("tail.json.log")
+        let tailPath = tailFile.path
+        check.expect((try? Data((#"{"type":"start"}"# + "\n").utf8).write(to: tailFile)) != nil,
+                     "event log tail create file")
+        let tail = BenchEventLog(path: tailPath)
+        tail.seekToEnd()
+        check.expect(tail.nextLines().isEmpty, "event log seek to end skips old lines")
+        if let handle = try? FileHandle(forWritingTo: tailFile) {
+            try? handle.seekToEnd()
+            try? handle.write(contentsOf: Data((#"{"type":"splash","data":{"lives":2}}"# + "\n").utf8))
+            try? handle.close()
+        }
+        check.expectEqual(tail.nextLines(), [#"{"type":"splash","data":{"lives":2}}"#],
+                          "event log reads only lines after seek")
+
+        check.expect(append(#"{"type":"go"}"# + "\n"), "event log recreate append")
+        check.expect(!log.nextLines().isEmpty, "event log detects recreated file")
+    }
+
     let repoRoot = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent()
@@ -149,6 +340,12 @@ func benchChecks() {
     if let manifest = try? ArenaBenchManifest.load(path: manifestPath) {
         check.expectEqual(manifest.name, "client-arenabench", "arenabench manifest name")
         check.expectEqual(manifest.cases.count, 21, "arenabench manifest case count")
+        let penguin = manifest.cases.first { $0.name == "arena-a2-penguin-l1" }
+        let cups = manifest.cases.first { $0.name == "arena-a1-cups-l1" }
+        check.expectEqual(penguin?.eventLog,
+                          "~/Library/Caches/gamma-skydive-arena/result.json.log",
+                          "penguin case event_log")
+        check.expectEqual(cups?.eventLog, nil, "cups case has no event_log")
     } else {
         check.expect(false, "arenabench manifest loads")
     }

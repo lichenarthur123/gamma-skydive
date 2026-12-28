@@ -151,7 +151,8 @@ private struct Harness {
 private func makeLoop(_ script: [CompletionEvent], elements: [Element] = [],
                       confirmer: Confirmer = AlwaysAllowConfirmer(),
                       recorder: Recorder = NullRecorder(),
-                      configure: (inout Config) -> Void = { _ in }) -> Harness
+                      configure: (inout Config) -> Void = { _ in },
+                      stepObservation: (() -> String?)? = nil) -> Harness
 {
     var config = Config()
     configure(&config)
@@ -162,9 +163,20 @@ private func makeLoop(_ script: [CompletionEvent], elements: [Element] = [],
     let runner = FakeRunner()
     let deps = Loop.Deps(config: config, clock: clock, source: source, elements: elementsSource,
                          transport: transport, runner: runner, confirmer: confirmer,
-                         recorder: recorder, caps: Set(Verb.allCases), knownApps: [])
+                         recorder: recorder, caps: Set(Verb.allCases), knownApps: [],
+                         stepObservation: stepObservation)
     return Harness(loop: Loop(deps: deps), session: SessionState(id: "s_test", task: "test"),
                    source: source, elements: elementsSource, transport: transport, runner: runner)
+}
+
+private func userText(_ request: ChatRequest?) -> String {
+    guard let last = request?.messages.last else { return "" }
+    switch last.content {
+    case .text(let text):
+        return text
+    case .parts(let parts):
+        return parts.compactMap(\.text).joined(separator: "\n")
+    }
 }
 
 func doneGuardChecks() {
@@ -841,6 +853,92 @@ func loopChecks() async {
                      "alternating repeat records a blocked result")
         check.expect(h.session.notes.contains("动作在两个操作之间交替重复"),
                      "alternating hint still reaches notes")
+    }
+
+    do {
+        var calls = 0
+        let h = makeLoop(actionEvents(["click #1"]), elements: [testElement(1)],
+                         configure: {
+            $0.loop.maxSteps = 1
+        }, stepObservation: {
+            calls += 1
+            return "游戏事件：落水，剩余生命 4"
+        })
+        _ = await h.loop.run(task: "test", session: h.session)
+        check.expectEqual(calls, 1, "observation hook called once per step")
+        let text = userText(h.transport.requests.first)
+        check.expect(text.contains("[notes]"), "observation prompt has notes block")
+        check.expect(text.contains("观察：游戏事件：落水，剩余生命 4"),
+                     "observation appears in step prompt notes")
+        check.expect(h.session.notes.contains("观察：游戏事件：落水，剩余生命 4"),
+                     "observation stored in session notes")
+    }
+
+    do {
+        var calls = 0
+        let h = makeLoop(actionEvents(["click #1"]), elements: [testElement(1)],
+                         configure: {
+            $0.loop.maxSteps = 1
+        }, stepObservation: {
+            calls += 1
+            return nil
+        })
+        h.session.set(notes: "已有备注")
+        _ = await h.loop.run(task: "test", session: h.session)
+        check.expectEqual(calls, 1, "empty observation hook still called once")
+        check.expectEqual(h.session.notes, "已有备注", "nil observation leaves notes untouched")
+        check.expect(!userText(h.transport.requests.first).contains("观察："),
+                     "nil observation adds nothing to prompt")
+    }
+
+    do {
+        let h = makeLoop(actionEvents(["click #1"]), elements: [testElement(1)],
+                         configure: {
+            $0.loop.maxSteps = 1
+        }, stepObservation: { "  \n\t " })
+        _ = await h.loop.run(task: "test", session: h.session)
+        check.expect(!h.session.notes.contains("观察："), "blank observation is ignored")
+    }
+
+    do {
+        var observations = ["游戏事件：落水", "游戏事件：完成一笔"]
+        var calls = 0
+        let h = makeLoop(actionEvents([]), elements: [testElement(1), testElement(2)],
+                         configure: {
+            $0.loop.maxSteps = 2
+        }, stepObservation: {
+            calls += 1
+            return observations.isEmpty ? nil : observations.removeFirst()
+        })
+        h.transport.scripts = [
+            actionEvents(["click #1"]),
+            actionEvents(["click #2"]),
+        ]
+        _ = await h.loop.run(task: "test", session: h.session)
+        check.expectEqual(calls, 2, "observation hook called once per step across steps")
+        check.expectEqual(h.transport.requests.count, 2, "two steps sent two prompts")
+        let first = userText(h.transport.requests.first)
+        let second = userText(h.transport.requests.last)
+        check.expect(first.contains("观察：游戏事件：落水"), "first step observation")
+        check.expect(second.contains("观察：游戏事件：完成一笔"), "second step observation")
+        check.expect(!second.contains("观察：游戏事件：完成一笔；观察：游戏事件：完成一笔"),
+                     "repeated hook text does not duplicate in one step")
+    }
+
+    do {
+        var calls = 0
+        let h = makeLoop(actionEvents(["teleport #1"]),
+                         configure: {
+            $0.loop.maxSteps = 1
+        }, stepObservation: {
+            calls += 1
+            return "游戏事件：go"
+        })
+        _ = await h.loop.run(task: "test", session: h.session)
+        check.expectEqual(h.transport.requests.count, 2, "parse retry still sends two requests")
+        check.expectEqual(calls, 1, "observation hook not called again on retry")
+        check.expect(userText(h.transport.requests.first).contains("观察：游戏事件：go"),
+                     "retry keeps the observation from the step prompt")
     }
 
     do {

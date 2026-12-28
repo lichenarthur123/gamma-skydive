@@ -154,6 +154,7 @@ client/
       DoneGuard.swift        # loop：done 结论文本自相矛盾守卫（否定结果短语匹配）
       SSE.swift              # stream：SSE 分帧 + StreamChunkMapper
       Bench.swift            # bench：stepbench / arenabench 的 manifest、评分、报表
+      BenchEvents.swift      # bench：事件日志增量读取与通用观察事件格式化
       Session.swift          # session
       SessionClock.swift     # 单调时钟
       Loop.swift             # loop：主循环、解析校验、笔记、重试
@@ -376,7 +377,7 @@ ElementTable { id: string, frame_id: string, built_ts: int, elements: [Element] 
 |---|---|
 | `id` | 会话 ID |
 | `task` | 原始任务文本 |
-| `notes` | 会话笔记，≤ 800 字符；模型输出 `say "..."` 时整体更新为文本；客户端在检测到重复无效动作（含被拒绝的重复动作）、两步交替重复、纯 `wait` / `point` / `move` / `focus` 空转、当步只有 `say`、点到不可用元素、前台窗口变化或 `done` 校验驳回时，会在开头前置一条操作提示（含 `验证驳回：<原因>`、`结论自相矛盾：done 文本显示任务未达成（<命中词>）…`、`当前窗口：<title>`、键盘路径、禁止原样重发、下一步须输出界面动作与收尾/导出提醒） |
+| `notes` | 会话笔记，≤ 800 字符；模型输出 `say "..."` 时整体更新为文本；客户端在检测到重复无效动作（含被拒绝的重复动作）、两步交替重复、纯 `wait` / `point` / `move` / `focus` 空转、当步只有 `say`、点到不可用元素、前台窗口变化或 `done` 校验驳回时，会在开头前置一条操作提示（含 `验证驳回：<原因>`、`结论自相矛盾：done 文本显示任务未达成（<命中词>）…`、`当前窗口：<title>`、键盘路径、禁止原样重发、下一步须输出界面动作与收尾/导出提醒）；arenabench 配置 `event_log` 时每步还会前置 `观察：游戏事件：…`（见 §6） |
 | `step` | 当前步数 |
 | `history` | 最近 8 步的 `(a, r)` 文本：`a` 为动作原文加元素语义（如 `click #1 [button "保存" @820,78]`）；`r` 固定为 `ok` / `FAILED: <原因>`（含 `verify_failed`、`rejected_done`、`stream_error`）/ `DENIED: <规则>` / `DECLINED` / `parse_error: <细节>` / `BLOCKED: duplicate action ...`（重复守卫拒绝执行），动作后屏幕无变化时追加 `NO EFFECT: screen did not change` |
 | `input_lock` | 是否持有输入锁 |
@@ -528,6 +529,7 @@ def handle_line(line):
 - 步骤边界：`open`、`wait`、`press return`、`press escape`、`done`、`fail` 执行完就停止本步剩余动作。打开应用、等待或提交按键之后界面必然要变，继续执行同一批动作会踩到旧界面。
 - 历史写入给模型看的语义：动作原文后追加元素角色、标签与中心点（`click #1 [button "保存" @820,78]`），结果统一为 `ok` / `FAILED: <原因>` / `DENIED: <规则>` / `DECLINED` / `parse_error: <细节>`。字符串前缀是契约的一部分，模型据此区分「没做」和「做了但失败」。
 - `say "..."` 更新 `session.notes` 为文本并 `emit("note: ...")`；不执行任何输入。
+- 观察钩子：`Loop.Deps.stepObservation`（可选 `() -> String?`，默认 `nil`）在每步构造 `prompt.step_request` 之前调用一次；返回内容去掉首尾空白后非空时，以 `观察：<文本>` 前置到 `session.notes`（走既有 `prepend`，与其它提示共用 800 字符上限），当步空回复重试复用同一 `baseRequest` 不再调用；返回 `nil` 或空白时 notes 不变。`stepObservation` 为 `nil` 时主循环行为与旧版完全一致。arenabench 用 `BenchEventLog` 按字节 offset 增量读取 manifest `event_log` 的新增完整行（末尾半行缓冲、截断/重建重置 offset），经 `BenchEvents.describe` / `BenchEvents.merge` 合并为 `游戏事件：…`，契约见 `docs/bench.md` §3.2/§3.3。
 - 每步只上传一张图；历史只传文本。元素表在提示词中按 `prompt.max_elements`（默认 120）截断，超出时在元素块末尾标注总数。
 - 稳定期由变化门控判定：动作后调用 `capture.mark_action`，先保证距首个动作开始至少经过 `settle_quiet_ms`（避免应用尚未重绘就判定「无变化」），再等亮度网格连续 `settle_quiet_ms` 无变化，或到 `settle_max_ms` 上限，再取下一帧；不使用固定 sleep。
 - `done` 文本守卫（`DoneGuard.negativeConclusion(in:)`，先于 verify 执行，无论 `loop.verify_before_done` 是否开启都生效）：`done.text` 非空且命中明确表达目标未达成的确定性短语（中文：`未过关` / `没有过关` / `没过关` / `未通过` / `没通过` / `没有通过` / `未通关` / `未完成` / `没完成` / `没有完成` / `任务失败` / `通关失败` / `失败` / `落水过多` / `超时` / `未达标` / `目标未达成` / `未达成` / `不满足要求` / `不符合要求` / `没成功` / `未成功` / `没有成功` / `0 分` / `0分` / `零分` / `未得分` / `游戏结束`（且同文无 `通关成功` / `已过关` / `任务完成` 等成功标记）；英文大小写不敏感：`not passed` / `did not pass` / `not pass` / `failed` / `failure` / `timeout` / `timed out` / `not completed` / `incomplete` / `unsucceeded` / `unsuccessful` / `game over without` / `not met` / `unmet` / `time limit exceeded` 等）时按 verify 驳回处理：不结束、不写 `session.status=done`、`emit("done guard: rejected (<命中词>)")`、历史追加 `FAILED: rejected_done`，`notes` 前置 `结论自相矛盾：done 文本显示任务未达成（<命中词>）。若确实未成功请输出 fail "原因"；若还能补救请继续动作，不要输出 done。`，`blockedDones++`（与 verify 驳回共用计数）；达到 `no_progress_limit` 次记录后以 `outcome=failed`、原因 `done rejected N times` 结束，否则记录本步并继续下一步。带否定前缀的正向语义不误伤（如 `全部完成`、`已通过验证`、`没有失败记录`、`已导出成功`、`没有超时`、`未出现超时`、`通关成功`、`No failures recorded`、`Verification passed`）；`done.text` 为 nil/空不触发守卫，走原有 verify 流程。
@@ -845,7 +847,7 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 
 失败分类固定为四类，便于定位：定位错、理解错、执行错、验证错。
 
-自检：`cd client && swift run self-check` 跑纯逻辑检查（坐标换算、变化门控、元素表与 stale、DSL、动作文法与校验、提示词组装、截图坐标网格、`done` 文本守卫、漂移补偿、流式行缓冲、SSE 与 chunk 映射、配置与端点解析、基准评分、主循环），全绿时退出码 0；2026-12-28 为 867 项通过。Command Line Tools 不带 XCTest，因此检查以普通可执行目标实现；迁移到 Xcode 后可平移为 XCTest。，全绿时退出码 0；2026-12-28 为 __COUNT__ 项通过。Command Line Tools 不带 XCTest，因此检查以普通可执行目标实现；迁移到 Xcode 后可平移为 XCTest。
+自检：`cd client && swift run self-check` 跑纯逻辑检查（坐标换算、变化门控、元素表与 stale、DSL、动作文法与校验、提示词组装、截图坐标网格、`done` 文本守卫、漂移补偿、事件日志读取与观察注入、流式行缓冲、SSE 与 chunk 映射、配置与端点解析、基准评分、主循环），全绿时退出码 0；2026-12-28 为 948 项通过。Command Line Tools 不带 XCTest，因此检查以普通可执行目标实现；迁移到 Xcode 后可平移为 XCTest。
 
 ### 13.1 与服务端联调结论（2026-12-17）
 
@@ -966,5 +968,6 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 | 2026-12-28 | 迁入 arena-restore 的视觉任务支持：`drag` 支持带中间点的连续曲线 `drag x1 y1 x2 y2 [x3 y3 ...]`（`Action.via`、`Action.line` 还原、最多 32 点、中间点越界校验、`EventPlanner` 按 ≤ 10 px 细分插值、`ActionsGrammar.ebnf` 增加 `xy` 规则）；`Loop.intentSignature` 对坐标寻址动作保留坐标、`drag` 保留完整点序列；§4.3 system 规则补曲线画布/单笔画与结算未达标 `fail` 约束，§4.4 补 `via` 示例；§6/§7.1/§7.2/§8.4 同步；`DSLChecks` / `EventPlanChecks` / `LoopChecks` / `PromptChecks` 补断言，`BenchChecks` manifest 21 case；自检 715 项 | 为 arenabench 的 Skydive-Arena 视觉任务（A2 画路救企鹅）提供曲线拖拽能力，并把坐标动作从「视为同一意图」改为按完整路径区分，避免连续不同落点的绘制被误判为重复步 |
 | 2026-12-28 | 新增 `prompt.coordinate_grid`（bool，默认 false）与 `ScreenshotGrid.swift`：动作生成截图上传前可选叠加淡色坐标网格（每 100 px 细线 + 上/左边缘像素刻度，宽高与坐标系不变，JPEG q70 重编码；关闭时字节不变），`PromptBuilder.stepRequest` 按配置接入，`done` 校验双图不叠加；system 规则画布段落消融：移除曲线 `drag` 的固定数字坐标示例，落水改为先按 Z 撤销再按最新截图重新对齐雪面高度和缺口两岸后重画，补充截图到动作执行延迟与镜头滚动时以最新截图重新定位的提醒，并说明附图带坐标网格时按刻度读取/换算坐标；§3 目录、§4.3、§10、§13、§14 同步；`PromptChecks` / `ConfigChecks` 补断言，自检 734 项 | cloud 端点企鹅关 2 模型各 2 局全 FAIL：雪面 y 定位错 35–73 px、旧截图坐标用于约 2 s 后执行的 drag 导致笔画横移 45–160 px、固定坐标示例可能锚定输出、落水后提示鼓励画高导致悬空；坐标网格默认关闭不影响既有截图字节与 21-case 契约 |
 | 2026-12-28 | 重复动作守卫：意图签名忽略 `wait` / `say` / `point` / `move` / `focus` 等不改屏动作，`[drag, wait]`、`wait`、`[drag, wait]` 计为连续相同 `drag`；纯 `wait` / `point` / `move` / `focus` 达 `no_progress_limit` 提示、`2×` 按 `no_progress` 终止；同一序列达 `no_progress_limit` 时提示「禁止原样重发，必须改变做法、改变坐标或先撤销」，超过阈值（`no_progress_limit + 1` 起）拒绝执行并记 `BLOCKED: duplicate action ...`（不记 `ok`），`2×` 终止；交替循环同样提示/拒绝/`2×` 终止，不误伤 `click → type → press enter` 三步序列；`press z`、方向键等合法重复输入有界放行；§4.7 / §6 / §11 / §13 同步；自检 740 项 | 企鹅关实跑证据（qwen 重复同一条 `drag` 5–10 次耗光墨水、deepseek `drag+wait` 与 `wait` 交替重复）显示旧守卫被 `wait` / `say` 打断且只提示不拦截，需在重复且无进展时拒绝原样重发并提前结束 |
+| 2026-12-28 | A3 bench 状态事件反馈：新增 `BenchEvents.swift`（`BenchEvents.describe`/`merge`/`resolveLogPath` 与 `BenchEventLog` 字节 offset 增量读取）、`ArenaBenchCase.eventLog`（manifest `event_log`，可选、非空校验）与 `Loop.Deps.stepObservation`（可选钩子，每步构造 prompt 前调用一次，非空前置 `观察：<文本>` 到 `session.notes`）；`ArenaBenchRunner` 每局 setup 后 `seekToEnd`、每步注入新增事件合并结果；§3 目录、§4.7、§6、§13 同步；`BenchChecks` / `LoopChecks` 补断言，自检 759 → 840 项 | 视觉任务落水/生命/墨水/鱼数/撤销等状态不在元素表，模型看不到上一笔后果；以通用事件日志观察注记补齐反馈，不写游戏规则进 Core，钩子为 nil 时保持原行为 |
 | 2026-12-28 | 新增 `loop.drift_compensation`（bool，默认 false）与 `loop.drift_compensation_max_px`（默认 400，0–1600）及 `DriftCompensator.swift`：坐标动作执行前同步取最新帧（`capture.latest(after: now, wait_ms: 0)`），灰度降采样金字塔 SAD 平移估计（纹理门槛、`best < zero * 0.8`、位移 6 px–上限），平移 `click` / `double` / `right` / `move` / `drag` / `scroll` / `point` 等坐标动作的全部坐标并 clamp，日志/历史使用平移后的动作行并 `emit("drift: ...")`；元素寻址与非坐标动作不受影响，默认关闭零开销；§3 目录与模块表、§6 主循环、§10 配置、§13 自检 809 项同步 | 模型截图与动作执行之间有 1–3 s 延迟，持续运动画面（游戏/视频/轮播/自动滚动）按旧截图坐标点击或拖拽会整体偏移；需要客户端通用、页面无关的屏幕漂移补偿能力 |
 | 2026-12-28 | 新增 `DoneGuard.swift` 纯函数 `negativeConclusion(in:)`：`done` 文本明确表达目标未达成（中文未过关/未通过/未完成/失败/落水过多/超时/未达标/0 分等，英文 not passed/failed/timeout/not completed 等，大小写不敏感）时按 verify 驳回处理，排除 `全部完成`/`已通过验证`/`没有失败记录`/`没有超时` 等正向上下文；`Loop` 在 verify 前（无论 `verify_before_done` 开关）先跑守卫，命中时 `emit("done guard: rejected (<命中词>)")`、历史记 `FAILED: rejected_done`、`notes` 前置 `结论自相矛盾：…`、`blockedDones++` 与 verify 驳回共用计数，达 `no_progress_limit` 以 `failed` 结束（原因 `done rejected N times`）；`verifyTemplate` 补规则：任务要求达成目标/通过测试或通关关卡而截图显示未过关、失败、结算未达标、超时或结果明显未出现时必须 `reject`，不得因动作记录结束或模型自称完成输出 `ok`，即使动作记录看起来完整也 `reject`；§2.2 / §3 / §4.3 / §4.7 / §6 / §11 / §13 同步；自检 817 项（新增 DoneGuard 正反例 39 项、Loop 守卫 17 项、Prompt 2 项） | 线上 `falseDone`：模型 `done "结算画面显示：未过关 · 140/1000，结果：落水过多，落水5次，本次运行结束。"` 文本自写未过关却被 verify 判 `ok`，需客户端通用文本守卫拦下并在 verify 提示词中明确失败/未过关/超时结算必须 `reject`；未做真实驱动验证 |

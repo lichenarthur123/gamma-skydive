@@ -323,7 +323,7 @@ data: [DONE]
 服务端不再装配提示词。客户端在 `PromptBuilder`（`client/Sources/GammaSkydiveCore/Prompt.swift`）中构造 `messages`，经 `POST /v1/chat/completions` 发送：
 
 - `system`：固定规则、动作 DSL 语义、`caps`
-- `user`：`content` 数组 = 文本（任务 + `[elements]` + `[history]` + `[notes]`）+ 1 张 `image_url` 截图（data URL；客户端可在上传前按 `prompt.coordinate_grid=true` 叠加坐标网格，宽高与坐标系不变，服务端原样转发）
+- `user`：`content` 数组 = 文本（任务 + `[elements]` + `[history]` + `[notes]`）+ 1 张 `image_url` 截图（data URL；客户端可在上传前按 `prompt.coordinate_grid=true` 叠加坐标网格，宽高与坐标系不变，服务端原样转发）；`[notes]` 可含客户端 arenabench 事件日志生成的观察注记（如 `观察：游戏事件：…`），服务端按普通文本原样转发
 - 请求参数：`temperature=0.1`、`top_p=0.9`、`max_tokens=512`、`stream=true`、`stream_options.include_usage=true`、`chat_template_kwargs.enable_thinking=false`、`guided_grammar=ActionsGrammar.ebnf`
 
 字段定义、截断规则与请求示例见 `docs/client-skeleton.md` §4.3、§6。
@@ -631,5 +631,6 @@ WantedBy=multi-user.target
 | 2026-12-28 | §4.2 `model` 字段说明补充客户端端点差异（local 不发送、cloud 发送 `transport.cloud.model`） | 客户端新增可切换云端点后，跨端文档注明字段来源，服务端白名单与行为不变 |
 | 2026-12-28 | 客户端完整任务基准更名为 arenabench：§6.2、§12 的评测引用同步改为 arenabench | 与客户端 `docs/bench.md` 的 stepbench / arenabench 命名保持一致 |
 | 2026-12-28 | §6 注明动作生成截图可由客户端按 `prompt.coordinate_grid` 在本地叠加坐标网格（宽高与坐标系不变），`system` 规则补网格刻度说明与画布提示词消融（移除固定坐标示例、落水按最新截图重新对齐、截图到动作延迟提醒）；跨端 API/图片字段契约不变，服务端原样转发 | 客户端低成本画布优化：可选截图坐标网格 + 系统提示词消融，服务端无需改动 |
+| 2026-12-28 | §6 注明客户端 `[notes]` 可包含本地事件日志生成的观察注记（`观察：游戏事件：…`），服务端按普通文本原样转发；跨端 API 与字段契约不变 | 客户端新增 arenabench 状态事件反馈，仅在本地提示词 notes 中注入，无服务端改动 |
 | 2026-12-28 | §6 注明客户端本地 `loop.drift_compensation` / `loop.drift_compensation_max_px` 配置（默认关闭）只在客户端执行坐标动作前做本地帧平移补偿，不改变跨端消息、图像与服务端 API 契约 | 客户端新增坐标动作执行前屏幕漂移补偿能力，需在两份骨架文档同步配置键与行为说明 |
 | 2026-12-28 | §7 同步客户端 `done` 文本守卫与加强后的校验提示词：命中否定结论时客户端在发校验请求前直接驳回（`FAILED: rejected_done`、notes 前置 `结论自相矛盾：…`、与 verify reject 共用 `blockedDones` 计数，达上限 `failed` 原因 `done rejected N times`）；校验提示词要求截图显示未过关/失败/结算未达标/超时或结果明显未出现时输出 `reject`，不得因动作记录结束或模型自称完成输出 `ok`；跨端 API 字段与请求结构不变 | 客户端新增 `DoneGuard.swift` 与 `Prompt.swift` 校验规则，服务端仍只透传请求，契约同步说明 `done` 校验前置守卫行为 |

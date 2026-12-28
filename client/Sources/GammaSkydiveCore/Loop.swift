@@ -121,10 +121,15 @@ public final class Loop {
         public var recorder: Recorder
         public var caps: Set<Verb>
         public var knownApps: Set<String>
+        /// Optional once-per-step observation source (e.g. arena event log
+        /// deltas). A non-empty return is prepended to session notes before the
+        /// step prompt is built.
+        public var stepObservation: (() -> String?)?
 
         public init(config: Config, clock: SessionClock, source: FrameSource, elements: ElementSource,
                     transport: ModelTransport, runner: ActionRunner, confirmer: Confirmer,
-                    recorder: Recorder, caps: Set<Verb>, knownApps: Set<String>)
+                    recorder: Recorder, caps: Set<Verb>, knownApps: Set<String>,
+                    stepObservation: (() -> String?)? = nil)
         {
             self.config = config
             self.clock = clock
@@ -136,6 +141,7 @@ public final class Loop {
             self.recorder = recorder
             self.caps = caps
             self.knownApps = knownApps
+            self.stepObservation = stepObservation
         }
     }
 
@@ -196,6 +202,10 @@ public final class Loop {
             if let title = table.elements.first(where: { !$0.window.isEmpty })?.window, !title.isEmpty {
                 let tag = "当前窗口：\(title)"
                 if !session.notes.contains(tag) { prepend(tag, to: session) }
+            }
+            if let observation = deps.stepObservation?() {
+                let trimmed = observation.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { prepend("观察：\(trimmed)", to: session) }
             }
             let token = session.generation
             let baseRequest = PromptBuilder.stepRequest(

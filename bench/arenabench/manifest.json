@@ -465,6 +465,7 @@
       "task": "请在当前 Chrome 窗口的 SkyDive-Arena 页面玩「画路救企鹅」（Skydive-Arena A2）。当前设置为难度 1，题目种子已固定。\n\n只根据屏幕画面用鼠标操作，不读取源码、日志或开发者工具，不刷新或切换窗口，不更改页面缩放或设置。\n\n1. 企鹅会自动向右走。找到蓝色水面缺口后画桥：起笔点在缺口左侧白色雪地上，收笔点要落到缺口右侧白色雪地平台的中间位置（不要停在缺口边缘或水面上），确保整座桥完全跨过缺口。一条桥只跨一个缺口。\n2. 企鹅在某个缺口落水，说明那一段桥没搭到对岸：按 Z 撤销最后一条，重画时把收笔点向右移一大段，落在对岸雪地更深处。\n3. 可以先把前方几段桥都画好再等企鹅走；观察时用 `wait 2000`。平桥也能过，想吃鱼可提前起坡，把桥顶画在鱼群下方。\n4. 看左上角的剩余墨水。Z 撤销上一笔，E 切换橡皮，擦掉整笔能回墨。看到结算画面就停下。\n\n不要输出 say、说明或计划，每一步必须直接给出界面动作（drag / press / wait）。",
       "app": "Google Chrome",
       "maxSteps": 40,
+      "event_log": "~/Library/Caches/gamma-skydive-arena/result.json.log",
       "setup": [
         "osascript -e 'if application \"Google Chrome\" is running then tell application \"Google Chrome\"' -e 'repeat with w in windows' -e 'repeat with i from (count of tabs of w) to 1 by -1' -e 'try' -e 'if URL of tab i of w starts with \"http://127.0.0.1:8780\" then close tab i of w' -e 'end try' -e 'end repeat' -e 'end repeat' -e 'end tell' 2>/dev/null || true",
         "for pid in $(lsof -ti tcp:8780 2>/dev/null); do kill \"$pid\" 2>/dev/null || true; done; sleep 0.3; ARENA_DIR=\"$HOME/Library/Caches/gamma-skydive-arena\"; rm -rf \"$ARENA_DIR\" && mkdir -p \"$ARENA_DIR\" && python3 -c 'import secrets; print(secrets.token_hex(16))' > \"$ARENA_DIR/token\"",
