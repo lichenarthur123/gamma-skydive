@@ -292,6 +292,11 @@ public struct ArenaBenchManifest: Codable, Sendable {
                 throw BenchError.invalidManifest(
                     "case \(c.name): setup/teardown contains an empty command")
             }
+            if let eventLog = c.eventLog,
+               eventLog.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            {
+                throw BenchError.invalidManifest("case \(c.name): event_log is empty")
+            }
         }
     }
 }
@@ -309,11 +314,20 @@ public struct ArenaBenchCase: Codable, Sendable {
     public var teardown: [String]?
     /// State check run after the loop; a non-zero exit fails the run.
     public var verify: ArenaBenchVerify?
+    /// Optional JSONL event log (e.g. an arena page's `/__log` output) tailed
+    /// during the run and injected into the loop as observation notes.
+    public var eventLog: String?
     public var expect: ArenaBenchExpectation
+
+    enum CodingKeys: String, CodingKey {
+        case name, task, app, maxSteps, setup, teardown, verify, expect
+        case eventLog = "event_log"
+    }
 
     public init(name: String, task: String, app: String? = nil, maxSteps: Int? = nil,
                 setup: [String]? = nil, teardown: [String]? = nil,
                 verify: ArenaBenchVerify? = nil,
+                eventLog: String? = nil,
                 expect: ArenaBenchExpectation = ArenaBenchExpectation())
     {
         self.name = name
@@ -323,6 +337,7 @@ public struct ArenaBenchCase: Codable, Sendable {
         self.setup = setup
         self.teardown = teardown
         self.verify = verify
+        self.eventLog = eventLog
         self.expect = expect
     }
 }

@@ -197,9 +197,12 @@ case 字段：
 | `setup` | array | 否 | 每次运行前执行的 shell 命令，`/bin/bash -lc`、工作目录为用户主目录；任一条非零退出则本次运行记 `not_started` |
 | `teardown` | array | 否 | 每次运行后执行的 shell 命令，失败也执行；用于恢复环境 |
 | `verify` | object | 否 | 状态断言：`{command, timeoutMs}`，退出码 0 为通过，超时默认 10 s |
+| `event_log` | string | 否 | 每步增量读取的 JSONL 事件日志路径（如视觉任务的 `<result>.log`）；支持 `~` 与 `$VAR` / `${VAR}`，相对路径按 manifest 所在目录解析；仅 arenabench 驱动层读取并合并为观察注记，不参与 `verify` 判定；不能为空字符串 |
 | `expect` | object | 是 | 结果期望，见 §4.1；可以是空对象 `{}` |
 
 `expect.outcome` 与 `verify` 至少要有一个，否则 manifest 校验失败。case 之间有依赖时，`setup` 负责建立初始状态，`teardown` 负责清除；fixture 不要指向用户真实文件。
+
+配置 `event_log` 时，驱动层在每次运行 `setup` 成功后、启动主循环前记录文件当前末尾 offset（文件不存在则从 0 开始），之后每步在构造提示词前读取新增的完整行；文件末尾不完整行缓冲到下一步，文件被截断或重建时重置 offset。新增行解析为简短观察并按 §3.3 的表格式化、合并为 `游戏事件：…`，经 `Loop.Deps.stepObservation` 前置到 `session.notes`；无新增事件时不注入。
 
 arenabench 每次运行是一次完整的客户端会话：真实采集、真实 AX、真实 `/v1/chat/completions`、真实执行器（`drive` 时注入），并写入 `log.dir`。`--runs` 对 arenabench 默认 1；每次运行使用新的 `session` 和日志目录。`setup` 在每次运行前都会重新执行，因此前置状态不会在多次运行之间泄漏。
 
@@ -234,7 +237,21 @@ arenabench 使用 `AlwaysAllowConfirmer`，安全门的确认提示自动通过�
 - `verify.py cups`：`id=cups`、`player.type=agent`、`mode=drill`、`level` 等于 `--level`、`seedBase` 为 `--seed` 或 `C:<seed>`、`metrics.rounds=5`、`metrics.correct >= --min-correct`。
 - `verify.py penguin`：`id=penguin`、`player=agent`、`level` / `seedBase` 匹配、`pass=true`；给 `--min-score` 时再要求 `score >= --min-score`。
 - 没有结果文件（任务未走到结算）按 verify 失败处理；阈值不放宽。
-- A2 页面启动时把窗口几何（`innerW/innerH/dpr/screenX/screenY/outerW/outerH/rect`）与 `g.log` 事件经 `POST /__log` 写入 `<result>.log`，只用于诊断，判定不读取它；临时目录在 `teardown` 删除。
+- A2 页面启动时把窗口几何（`innerW/innerH/dpr/screenX/screenY/outerW/outerH/rect`）与 `g.log` 事件经 `POST /__log` 写入 `<result>.log`；`arena-a2-penguin-l1` 配置 `"event_log": "~/Library/Caches/gamma-skydive-arena/result.json.log"`，驱动层每步增量读取新增行并转为观察注记（见下表），`verify` 仍不读取日志文件。`arena-a1-cups-l1` 页面没有 `/__log` 上报，不配置 `event_log`。
+- 日志每行形如 `{"type":"<事件>","data":{...}}`（`penguin.html` 的 `report(type, data)` 包装）；`BenchEvents.describe` 是纯函数，只使用通用事件词表与标量字段，不含游戏规则。同一批新增事件合并为一行 `游戏事件：<事件1>；<事件2>`，最多保留最近 6 条、合并后 ≤ 300 字符（超长先丢最旧事件，仍超长截断）；单条摘要 ≤ 80 字符。`Loop.Deps.stepObservation` 在每步构造 prompt 前调用一次，返回非空则把 `观察：<合并文本>` 前置到 `session.notes`，下一步模型的 `[notes]` 可见；返回 nil 时不注入。
+
+| `type` | `data` 字段（对照 `penguin.js` 的 `g.log` 调用） | 观察文本示例与规则 |
+|---|---|---|
+| `splash` | `x`、`lives`、`t` | `落水，剩余生命 4`；无 `lives` 时只输出 `落水` |
+| `fish` | `got`、`t` | `吃到鱼（累计 3）`；有 `total` / `of` 时为 `吃到鱼（3/9）`；无计数时 `吃到鱼` |
+| `undo` | `ink` | `已撤销上一笔，剩余墨水 1200`；无 `ink` 时 `已撤销上一笔` |
+| `erase` | `ink` | `已擦除一笔，剩余墨水 900`；无 `ink` 时 `已擦除一笔` |
+| `ink` | `ink` / `value` / `amount` / `left` / `remaining` | `剩余墨水 1200`；无值时 `墨水变化` |
+| `stroke` | `n`、`len`、`ink`（忽略 `x0`、`t`） | `完成一笔（点数 12，长度 640，墨水 1200）`；缺失字段省略，均缺失时只输出 `完成一笔` |
+| `end` | `win`、`why`、`score`（其余字段不进入摘要） | `游戏结束（过关，原因 home，得分 900）` 或 `游戏结束（未过关，原因 drown，得分 0）`；缺失字段省略，均缺失时只输出 `游戏结束` |
+| 其他（如 `go`、`icicle_hit`、`error`、`geometry`） | 任意标量字段（字符串 / 数值 / 布尔；忽略 `t`、`ts`、`time`、`timestamp` 与嵌套对象/数组） | `<type>（k1=v1，k2=v2）`，按字段名排序最多取 4 个；无标量字段只输出 `<type>` |
+
+- 未识别的行（空行、非法 JSON、非对象或缺少非空 `type`/`kind`）直接跳过；`kind` 可作为 `type` 的兜底字段。
 - 视觉任务的结果、token、HTTP 日志、pid 与 Chrome 窗口 id 统一放在 `~/Library/Caches/gamma-skydive-arena/`，不写入任务工作目录 `~/Desktop/skydive-bench`；每轮 `setup` 重新生成随机 token，服务端只接受带该 token 的结果与日志上报。
 
 环境与清理契约：
@@ -523,6 +540,7 @@ arenabench 需要真实注入，用 `bench/run.sh --mode drive --yes`（或 `ben
 
 - 改 `drag` 曲线语法/插值、`Loop` 意图签名中的坐标保留、游戏画布提示词或 `Prompt.swift` 的 `fail` 结算规则
 - 改 `bench/arenabench/vendor/` 游戏页面、`serve.py` 桥接或 `verify.py cups/penguin` 判定
+- 改事件日志读取/观察注记（`BenchEvents.swift`、manifest `event_log`、`Loop.Deps.stepObservation`）
 
 改 `drag` 曲线或视觉提示词后先用 `self-check` 覆盖 `DSLChecks` / `EventPlanChecks` / `LoopChecks`，再对 `arena-a1-cups-l1` 与 `arena-a2-penguin-l1` 做 `--case` 冒烟，最后按同一环境对比全量 21 case。
 
@@ -541,7 +559,7 @@ bench 不设绝对通过线：不同机器、不同服务端负载下延迟会�
 - 删除或重命名 case 属于基准变更，需要说明原因；不要为了「全绿」改期望。
 - manifest 与 fixture 放同一目录树：`bench/stepbench/manifest.json` + `bench/stepbench/fixtures/`，`bench/arenabench/manifest.json`。新增完整任务时同时写清 `app`、`task` 和 `expect`，任务文本不引用易变页面。
 - arenabench 的完整任务与视觉任务都放在 `bench/arenabench/manifest.json`，完整任务 fixture 放 `bench/arenabench/fixtures/`；新增视觉任务时把原版页面复制到 `bench/arenabench/vendor/`，只追加 URL 参数覆盖与 `/__result` / `/__log` 上报桥接，不改原版游戏逻辑；`verify.py` 阈值不放宽：`cups` 要求 `player.type=agent`、`mode=drill`、5 回合至少答对 `--min-correct`（默认 3），`penguin` 要求 `player=agent` 且 `pass=true`。
-- stepbench 代码在 `GammaSkydiveCore/Bench.swift`（纯逻辑）与 `GammaSkydiveCLI/BenchRunner.swift`（网络与报表）；arenabench 的 manifest 与评分也在 `Bench.swift`，执行在 `GammaSkydiveCLI/ArenaBenchRunner.swift`；`self-check` 的 `bench` suite 覆盖两类 manifest 解码、元素表解析、评分与百分位。
+- stepbench 代码在 `GammaSkydiveCore/Bench.swift`（纯逻辑）与 `GammaSkydiveCLI/BenchRunner.swift`（网络与报表）；arenabench 的 manifest 与评分也在 `Bench.swift`，事件日志增量读取与观察事件格式化在 `GammaSkydiveCore/BenchEvents.swift`（纯逻辑），执行在 `GammaSkydiveCLI/ArenaBenchRunner.swift`；`self-check` 的 `bench` suite 覆盖两类 manifest 解码、元素表解析、评分与百分位，以及事件格式化/合并、日志增量读取（追加、半行、截断/重建、`seekToEnd`）与 `Loop` 观察注入。
 - `bench/run.sh` 是结论入口；改参数或结论格式时同步 §5.3。
 
 ## 9. 未决问题
@@ -573,6 +591,7 @@ bench 不设绝对通过线：不同机器、不同服务端负载下延迟会�
 - 是否把 bench 报表纳入服务端升级流程（§5.6 的黄金集）并保存历史曲线。
 - fixture 的自动采集（一条命令产出截图 + 元素表 + case 骨架）尚未实现，当前按 §6 手工组装。
 - Arena 21-case 基座整合（2026-12-28）：从 `arena-restore` 备份恢复 Skydive-Arena A1/A2 视觉任务并迁入 arenabench 命名：`bench/arena/*` → `bench/arenabench/*`（`manifest.json` 合并为 `client-arenabench` 21 个 case：19 个原有完整任务 + `arena-a1-cups-l1` + `arena-a2-penguin-l1`；`vendor/cups.html`、`vendor/penguin.html`、`vendor/penguin.js` 与 `serve.py` 原样保留；`verify.py` 在 19 个子命令之外增加 `cups` / `penguin` 与顶层 `--help`）；客户端迁入带中间点的 `drag x1 y1 x2 y2 [x3 y3 ...]`（`Action.via`、`Action.line` 还原、`EventPlanner` 按截图距离 ≤ 10 px 细分、`Loop.intentSignature` 对坐标寻址动作保留完整点序列），`ActionsGrammar` / DSL / 文法 / `Prompt.swift` 补曲线 drag 与游戏画布、结算未达标 `fail` 规则；`SelfCheck` 同步轨迹/拖拽/提示词断言与 manifest 21 case 断言。本机验证：`swift build` 通过，`swift run self-check` 715 项全过，manifest 可解码为 21 case，`bench/run.sh --help` 与 `python3 bench/arenabench/verify.py --help` 正常；未运行真实桌面 `drive` 对局与云端密钥，21-case 真实基线留待后续优化轮次补。
+- A3 状态事件反馈（2026-12-28）：`arena-a2-penguin-l1` 新增 `event_log` 读取页面 `/__log` 事件并注入每步 `[notes]`；`swift build` 通过，`swift run self-check` 840 项全过，manifest JSON 校验通过；未运行真实 `drive` 对局，企鹅关真实效果由负责人合并后验证。
 
 - fullbench 公开 12-case 第二轮优化回测（2026-12-21，同一环境 `./bench/run.sh --full-only --mode drive --yes`）：基线 6/12、`falseDone=1`，优化后 **8/12 通过、`falseDone=0`、无回归**。通过：`osw-flightaware-top-topic`（`done` 3 步 6.4 s）、`osw-preview-darken-photo`（`no_progress` 8 步 11.0 s，`verify ok`）、`osw-preview-boost-saturation`（`no_progress` 9 步 12.8 s，`verify ok`）、`osw-textedit-replace-text`（`exhausted` 15 步 21.1 s，`verify ok`）、`osw-secret-path-clipboard`（`done` 6 步 10.6 s，fresh Terminal 下重新执行 `mdfind -name` 与 `printf | pbcopy`）、`osw-force-quit-textedit`（`done` 2 步 6.3 s）、`macbench-finder-batch-rename`（`done` 4 步 10.2 s）、`macbench-finder-compress-folder`（`done` 3 步 8.2 s）。失败 4 个：`osw-numbers-unique-names`（`exhausted` 20 步 32.7 s，`verify failed`）、`osw-numbers-time-product`（`exhausted` 20 步 32.2 s，`verify failed`）、`osw-numbers-netincome`（`no_progress` 20 步 63.6 s，`verify failed`）、`osw-authors-table`（`no_progress` 6 步 20.3 s，`verify failed`）。本轮定位的跨 case 污染：Terminal 窗口不重置会让上一个 case 的 `secret.docx` 路径或 `command not found`/未闭合 `for` 续行提示留在回滚缓冲里，`open "终端"` 在 Terminal 未运行时也因只按英文 `.app` 名匹配而返回 `open_not_found`；因此所有 case 的 `setup` 关闭 Terminal 全部窗口并 `pkill -9 -x Terminal`，`OpenTarget` 增加本地化系统应用别名（`终端`/`Terminal` 等）。优化项：system 规则补充每一步必须有界面动作、勿连续 `say`、终端先看当前输入行（空行勿按 `ctrl+u`，续行提示先 `ctrl+c`，整条命令同一步 `type` + `press enter`）、PDF 用 `PDFKit` JXA 或「预览」、TextEdit `cmd+s` 与查找替换收尾、Numbers 用 `osascript export front document ... as Microsoft Excel` 导出覆盖原 `.xlsx`、新建工作表用「插入」>「工作表」、合计用公式、时长按天换算；`Loop` 把只有 `say` 的步计入静默步；`done` 校验要求本地文件保存/导出证据，`Numbers` 任务拒绝仅 `cmd+s` 的完成并在 `xlsx`/`excel` 任务的校验驳回提示中附加导出命令；`PromptChecks` / `LoopChecks` / `ConfigChecks` 同步，自检 612 项。中途尝试把 `loop.max_actions_per_step` 默认 3 提到 6，未带来通过率收益且改变了既有截断语义，已回退为 3；Numbers 三例仍失败在模型不切换到终端执行导出、公式报错后反复点单元格、新建工作表与求和路径不完整；`authors-table` 在终端只输出 `say` 计划被静默步守卫提前终止，属于模型规划能力限制，未改 verify 或任务文本。
 - fullbench 公开 12-case 第四轮定向优化复测（2026-12-21，`drive`）：针对上轮失败的 4 个 case（三个 Numbers 与 `authors-table`）尝试修改 system 规则（`.xlsx` 走终端批处理、PDF 用 `grep -B2 -A2 -E '@|University|Tencent|Institute'` 过滤并按行拼接花括号邮箱、单行 `awk` 求和、导出路径固定到 `~/Desktop/skydive-bench`）、放宽只输出 `say` 的静默步阈值（3 → 6）以及所有 case `setup` 增加 `osascript quit saving no` 清理 Terminal。单 case 冒烟 4 个仍全部失败：`osw-numbers-unique-names` `exhausted` 20 步（把结果写到 C 列而非 D 列、`Keira Daily` 拼成 `Keira Dally`、未导出）；`osw-numbers-time-product` `no_progress` 12 步（第 1 行表头全是 `missing value` 后连续 6 次只输出 `say`）；`osw-numbers-netincome` `exhausted` 20 步（建 Sheet2 语法错误后误建新文档，未写汇总）；`osw-authors-table` `exhausted` 30 步（PDFKit JXA 命令含换行被 `type` 截断，反复 `cmd+k`/重读未生成 xlsx）。4 个失败 case 无一通过，判定本轮 Prompt / Loop / manifest 改动无提升，已全部回退；保留 `OpenTarget` 激活等待（打开应用后等目标 PID 成为前台）与 `verify.py` 对 Numbers 带标题行导出布局的兼容。回退后全量复跑 `./bench/run.sh --full-only --mode drive --yes`：**8/12 通过、`falseDone=0`、无回归**（通过：`osw-flightaware-top-topic` `done` 3 步 8.4 s、`osw-preview-darken-photo` `no_progress` 8 步 14.6 s `verify ok`、`osw-preview-boost-saturation` `done` 4 步 9.9 s、`osw-textedit-replace-text` `exhausted` 15 步 23.9 s `verify ok`、`osw-secret-path-clipboard` `done` 6 步 12.7 s、`osw-force-quit-textedit` `done` 7 步 23.0 s、`macbench-finder-batch-rename` `done` 4 步 9.2 s、`macbench-finder-compress-folder` `done` 3 步 11.5 s；失败 4 个仍为三个 Numbers 与 `authors-table`，均为 `exhausted`/`no_progress` + `verify failed`）；`cd client && swift run self-check` 629 项通过。
@@ -637,3 +656,4 @@ bench 不设绝对通过线：不同机器、不同服务端负载下延迟会�
 | 2026-12-22 | §9 追加 fullbench 第八轮 19-case 基线 11/19、优化项（`AX.swift` 浏览器按窗口过滤与焦点窗口、`Prompt.swift` Chrome/TextEdit/终端/作者表规则、`PromptChecks`）与相同命令回测 16/19、`falseDone=0`、失败 3 例；§10 本行 | 本轮回测提升 5 个通过且无回归，按流程保留优化并记录根因与未解决项 |
 | 2026-12-28 | 将 fullbench 更名为 arenabench：`bench/fullbench/` → `bench/arenabench/`、`docs/fullbench-cases.md` → `docs/arenabench-cases.md`、`FullBench*` Swift 类型与 `FullBenchRunner.swift` → `ArenaBench*` / `ArenaBenchRunner.swift`；CLI `bench --full` → `bench --arena` 并移除旧入口；`bench/run.sh --full-only` → `--arena-only`；§1–§8 契约、示例与 `AGENTS.md`、`docs/client-skeleton.md`、`docs/server-skeleton.md` 同步，清理过期 fullbench 引用；顺带修正 §3.1/§5.1 `prompt.*` 默认值与 §5.2 `/readyz` 预检仅适用于 local 端点 | bench 明确分为 stepbench（单步）与 arenabench（完整任务）两个套件并统一命名，旧名称不再保留 |
 | 2026-12-28 | v0.9：整合 `arena-restore` 备份的 21-case arena 与视觉任务到 arenabench 命名：manifest 21 case（19 完整任务 + `arena-a1-cups-l1` + `arena-a2-penguin-l1`）、`vendor/` 原版页面与 `serve.py` 桥接保留、`verify.py` 增加 `cups` / `penguin` 与顶层 `--help`；新增 §3.3 视觉任务章节，§1/§3.2/§4.1/§5/§5.3/§6/§7/§8/§9 同步；`AGENTS.md` 目录与文档表同步 | 为后续 arenabench 优化提供包含视觉游戏用例的统一基座分支，视觉任务资产与校验契约需要固化到文档 |
+| 2026-12-28 | A3 状态事件反馈：§3.2 新增 case 可选字段 `event_log`（路径解析 `~`/`$VAR`、非空校验、增量读取语义）；§3.3 补充 A2 事件日志观察注记与按 `penguin.js` 实际 `g.log` 调用整理的格式化映射表（`splash`/`fish`/`undo`/`erase`/`ink`/`stroke`/`end`/未知 `type`、6 条合并上限与 300 字符上限）；§7/§8/§9 同步；`arena-a2-penguin-l1` 增加 `"event_log": "~/Library/Caches/gamma-skydive-arena/result.json.log"`；新增 `BenchEvents.swift` 与 `Loop.Deps.stepObservation`，自检 759 → 840 项 | 落水、生命、墨水、鱼数、撤销等状态不在无障碍元素表中，模型看不到上一笔后果而重复落水或空等；把页面 `/__log` 事件转为每步可见的通用观察注记 |

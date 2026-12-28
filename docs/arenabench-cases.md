@@ -83,6 +83,8 @@ OSWorld `test_all`（368 题）的官方域分布：
 | `arena-a1-cups-l1` | Skydive-Arena A1 `cups`（三仙归洞） | 视觉任务 | Google Chrome + 本地 `serve.py:8780` | 实时视觉 | `cups` | 60 |
 | `arena-a2-penguin-l1` | Skydive-Arena A2 `penguin`（画路救企鹅） | 视觉任务 | Google Chrome + 本地 `serve.py:8780` | 画布绘制 | `penguin` | 40 |
 
+`arena-a2-penguin-l1` 在 manifest 中额外配置 `event_log: ~/Library/Caches/gamma-skydive-arena/result.json.log`：页面 `g.log` 经 `POST /__log` 写入的 JSONL 由驱动层每步增量读取，把落水、剩余生命、鱼数、墨水、撤销/擦除、完成一笔与游戏结束等事件合并为 `观察：游戏事件：…` 注入 `[notes]`（字段映射见 `docs/bench.md` §3.3），用于补齐无障碍元素表看不到的游戏状态；`arena-a1-cups-l1` 页面没有 `/__log` 上报，不配置该字段；`verify` 仍只读 `result.json`。
+
 ## 4. 能力分类说明
 
 | 能力分类 | 覆盖的 case | 主要考察点 |
@@ -101,7 +103,7 @@ OSWorld `test_all`（368 题）的官方域分布：
 ## 5. 新增用例规范
 
 1. **来源可追溯**：新 case 以 `osw-`（OSWorld）、`macbench-` 或 `arena-a1-` / `arena-a2-`（Skydive-Arena A 类视觉任务）开头，在 `docs/bench.md` §6 case 表与本文件 §3 记录原题 ID、来源集合、原始 instruction 与适配差异。任务语义不因本机应用或验收脚本而放宽。
-2. **fixture 自包含**：完整任务的 fixture 放在 `bench/arenabench/fixtures/osworld/` 或 `bench/arenabench/fixtures/web/`，不依赖在线服务。网页任务用本地静态站与 `python3 -m http.server`；图片、RTF、xlsx 等小 fixture 进仓库；论文 PDF 只保留需要的页面以控制体积。视觉任务把 Skydive-Arena 原版页面原样放在 `bench/arenabench/vendor/`（只追加 URL 参数覆盖与 `/__result` / `/__log` 上报桥接，不改游戏逻辑），`bench/arenabench/serve.py` 提供带 `X-Arena-Token` 校验的本地静态服务。
+2. **fixture 自包含**：完整任务的 fixture 放在 `bench/arenabench/fixtures/osworld/` 或 `bench/arenabench/fixtures/web/`，不依赖在线服务。网页任务用本地静态站与 `python3 -m http.server`；图片、RTF、xlsx 等小 fixture 进仓库；论文 PDF 只保留需要的页面以控制体积。视觉任务把 Skydive-Arena 原版页面原样放在 `bench/arenabench/vendor/`（只追加 URL 参数覆盖与 `/__result` / `/__log` 上报桥接，不改游戏逻辑），`bench/arenabench/serve.py` 提供带 `X-Arena-Token` 校验的本地静态服务；页面若通过 `POST /__log` 输出事件，在 manifest case 配置 `event_log` 指向 `<result>.log`，由驱动层转为每步可见的观察注记（字段映射见 `docs/bench.md` §3.3）。
 3. **状态断言**：`verify` 只读磁盘、应用或系统状态，不解析模型自述；统一用 `python3 "$GAMMA_SKYDIVE_MANIFEST_DIR/verify.py" <子命令>`。`verify.py` 只依赖 Python 标准库与 macOS 自带命令：图像用 `sips -s format bmp` 转 BMP 后解析像素，RTF 用 `textutil -convert html -stdout` 解析段落对齐/字体，PDF 用 `osascript -l JavaScript` 的 PDFKit 读取文本，xlsx 直接解 OOXML zip/XML。新增子命令必须至少验证一个正例和一个反例。
 4. **环境复位**：`setup` 第一行执行统一的 Terminal 复位命令；临时目录用 `~/Desktop/skydive-bench`（macbench 用 `~/Desktop/kinbench`），`teardown` 删除。视觉任务的结果、token、HTTP 日志、pid 与 Chrome 窗口 id 统一放在 `~/Library/Caches/gamma-skydive-arena/`，`teardown` 按 `chrome.id` 与 `arena.pid` 清理并只关闭自己创建的 Chrome 窗口。TextEdit 用例先关闭所有文档并杀进程；Preview 用例关闭全部文档并关闭遗留的「调整颜色」浮窗；Finder 用例建前台窗口并在 `teardown` 按 `target` 关闭；Chrome 用例新建专用窗口并把 window id 写入 `chrome.id`，`teardown` 按 id 关窗并兜底关闭本地端口标签，不关闭用户标签，也不改写 Chrome 配置。
 5. **浏览器边界**：需要修改 Chrome 自身偏好（默认字号、深色模式、Safe Browsing、Do Not Track、默认搜索引擎、书签栏）的 OSWorld 任务暂不纳入，因为会改写用户真实 Chrome profile；需要时应先引入隔离 profile 再添加。
@@ -126,3 +128,4 @@ OSWorld `test_all`（368 题）的官方域分布：
 | 2026-12-28 | 文档更名为 `docs/arenabench-cases.md`、manifest 与 verify 迁至 `bench/arenabench/`，正文统一使用 arenabench 术语 | 完整任务套件统一命名为 arenabench，与 stepbench 并列 |
 | 2026-12-23 | 接入 Skydive-Arena 视觉套件：只取不带语音的 A1 `cups`（三仙归洞）与 A2 `penguin`（画路救企鹅），B1–E3 语音任务与 E4 `robot` 未纳入；新增 `cups` / `penguin` 判定与失败结算输出 `fail` 的提示词规则 | Skydive-Arena 的 A 类视觉任务可在本机 Chrome 与本地 `serve.py` 上运行，需要纳入整任务基准考察实时视觉与画布绘制能力 |
 | 2026-12-28 | v0.3：21-case arena（含 2 个视觉任务）整合进 `bench/arenabench/` 命名体系；本文件范围扩为 21 个 case，新增 Skydive-Arena 来源、实时视觉/画布绘制能力分类、A1/A2 分类总表两行、视觉任务 fixture 与环境复位规范，视觉任务说明指向 `docs/bench.md` §3.3 | 完整任务与视觉任务统一到 arenabench 基座分支，分类台账需覆盖全部 21 个 case |
+| 2026-12-28 | §3/§5：`arena-a2-penguin-l1` 配置 `event_log` 把 `POST /__log` 事件转为每步观察注记（`arena-a1-cups-l1` 无 `/__log` 不配置）；新增视觉任务若页面有 `/__log` 上报需同步配置 `event_log` | A2 游戏状态不在无障碍元素表中，需要把页面事件反馈给模型；字段映射与注入契约见 `docs/bench.md` §3.3 |

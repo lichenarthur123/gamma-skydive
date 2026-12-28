@@ -229,6 +229,16 @@ enum ArenaBenchRunner {
                     }
                 }
 
+                let eventLog: BenchEventLog? = benchCase.eventLog.flatMap { raw in
+                    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmed.isEmpty else { return nil }
+                    let resolved = BenchEvents.resolveLogPath(
+                        trimmed, manifestDirectory: manifestDirectory)
+                    let log = BenchEventLog(path: resolved)
+                    log.seekToEnd()
+                    return log
+                }
+
                 let session = SessionState(id: SessionState.newID(), task: benchCase.task)
                 let recorder: Recorder
                 do {
@@ -242,7 +252,14 @@ enum ArenaBenchRunner {
                 let loop = Loop(deps: .init(
                     config: caseConfig, clock: clock, source: capturer, elements: elements,
                     transport: client, runner: runner, confirmer: AlwaysAllowConfirmer(),
-                    recorder: recorder, caps: Set(Verb.allCases), knownApps: Apps.known))
+                    recorder: recorder, caps: Set(Verb.allCases), knownApps: Apps.known,
+                    stepObservation: eventLog.map { log -> (() -> String?) in
+                        {
+                            BenchEvents.merge(log.nextLines().compactMap {
+                                BenchEvents.describe(line: $0)
+                            })
+                        }
+                    }))
                 current.session = session
                 current.loop = loop
                 if !json { loop.onEvent = { log($0) } }
