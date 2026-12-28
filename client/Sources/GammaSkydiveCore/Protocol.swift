@@ -116,6 +116,7 @@ public struct ChatMessage: Codable, Equatable, Sendable {
 }
 
 public struct ChatRequest: Codable, Equatable, Sendable {
+    public var model: String?
     public var messages: [ChatMessage]
     public var temperature: Double?
     public var topP: Double?
@@ -128,8 +129,10 @@ public struct ChatRequest: Codable, Equatable, Sendable {
     public init(messages: [ChatMessage], temperature: Double? = nil, topP: Double? = nil,
                 maxTokens: Int? = nil, stream: Bool? = nil,
                 chatTemplateKwargs: ChatTemplateKwargs? = nil,
-                guidedGrammar: String? = nil, streamOptions: StreamOptions? = nil)
+                guidedGrammar: String? = nil, streamOptions: StreamOptions? = nil,
+                model: String? = nil)
     {
+        self.model = model
         self.messages = messages
         self.temperature = temperature
         self.topP = topP
@@ -141,7 +144,7 @@ public struct ChatRequest: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case messages, temperature, stream
+        case model, messages, temperature, stream
         case topP = "top_p"
         case maxTokens = "max_tokens"
         case chatTemplateKwargs = "chat_template_kwargs"

@@ -33,9 +33,7 @@ enum BenchRunner {
 
         let client: ModelClient
         do {
-            client = try ModelClient(baseURL: cfg.transport.baseURL,
-                                     token: ProcessInfo.processInfo.environment["GAMMA_SKYDIVE_TOKEN"],
-                                     config: cfg.transport)
+            client = try ModelClient(config: cfg)
         } catch {
             Command.err("transport error: \(error)")
             return 1

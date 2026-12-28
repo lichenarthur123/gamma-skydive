@@ -50,18 +50,23 @@ enum Command {
              [--json] [--config PATH]
       replay <session>           print a recorded session step by step
 
-    env: GAMMA_SKYDIVE_TOKEN      bearer token sent to the server
+    env: GAMMA_SKYDIVE_TOKEN      bearer token sent to the local server
+         GAMMA_SKYDIVE_CLOUD_API_KEY  bearer key sent to the cloud endpoint
     """
 
     static func doctor(_ flags: Flags) async -> Int32 {
         var bad = false
         let path = flags.value("config") ?? Config.defaultPath
+        let env = ProcessInfo.processInfo.environment
         print("config       \(path)")
+        var cfg: Config?
         do {
-            let cfg = try Config.load(path: flags.value("config"))
-            try cfg.validate()
-            print("             ok, base_url \(cfg.transport.baseURL)")
-            print("             input.mode \(cfg.input.mode)")
+            let loaded = try Config.load(path: flags.value("config"))
+            try loaded.validate()
+            let endpoint = try loaded.resolveEndpoint(environment: env, requireCloudAPIKey: false)
+            print("             ok, endpoint \(endpoint.kind.rawValue), base_url \(endpoint.baseURL)")
+            print("             input.mode \(loaded.input.mode)")
+            cfg = loaded
         } catch {
             print("             FAILED: \(error)")
             bad = true
@@ -72,22 +77,41 @@ enum Command {
         print("post events  \(CGEventPoster.canPost ? "granted" : "DENIED")")
         if !ScreenCapturer.hasPermission || !AXPermission.trusted || !CGEventPoster.canPost { bad = true }
 
-        do {
-            let cfg = try Config.load(path: flags.value("config"))
-            var probe = cfg.transport
-            probe.timeoutMS = max(cfg.transport.connectMS, 1500)
-            probe.firstByteMS = min(cfg.transport.firstByteMS, probe.timeoutMS)
-            let client = try ModelClient(baseURL: cfg.transport.baseURL,
-                                         token: ProcessInfo.processInfo.environment["GAMMA_SKYDIVE_TOKEN"],
-                                         config: probe)
-            let health = await client.health()
-            print("healthz      \(health.status) \(Self.brief(health.body))")
-            let ready = await client.ready()
-            print("readyz       \(ready.status) \(Self.brief(ready.body))")
-            if health.status != 200 || ready.status != 200 { bad = true }
-        } catch {
-            print("server       FAILED: \(error)")
-            bad = true
+        if let cfg {
+            do {
+                var probe = cfg.transport
+                probe.timeoutMS = max(cfg.transport.connectMS, 1500)
+                probe.firstByteMS = min(cfg.transport.firstByteMS, probe.timeoutMS)
+                let endpoint = try cfg.resolveEndpoint(environment: env)
+                if endpoint.isCloud {
+                    print("endpoint     \(endpoint.kind.rawValue)")
+                    print("base_url     \(endpoint.baseURL)")
+                    print("model        \(endpoint.model ?? "")")
+                    print("api_key      \(endpoint.token == nil ? "missing" : "configured")")
+                    print("healthz      skipped (cloud endpoint has no /healthz)")
+                    print("readyz       skipped (cloud endpoint has no /readyz)")
+                } else {
+                    let client = try ModelClient(endpoint: endpoint, config: probe)
+                    let health = await client.health()
+                    print("healthz      \(health.status) \(Self.brief(health.body))")
+                    let ready = await client.ready()
+                    print("readyz       \(ready.status) \(Self.brief(ready.body))")
+                    if health.status != 200 || ready.status != 200 { bad = true }
+                }
+            } catch let error as EndpointResolutionError {
+                if cfg.transport.endpoint == "cloud" {
+                    let cloud = try? cfg.resolveEndpoint(environment: env, requireCloudAPIKey: false)
+                    print("endpoint     cloud")
+                    print("base_url     \(cloud?.baseURL ?? cfg.transport.cloud.baseURL)")
+                    print("model        \(cloud?.model ?? cfg.transport.cloud.model)")
+                    print("api_key      missing")
+                }
+                print("server       FAILED: \(error)")
+                bad = true
+            } catch {
+                print("server       FAILED: \(error)")
+                bad = true
+            }
         }
         return bad ? 1 : 0
     }
@@ -101,12 +125,17 @@ enum Command {
         do {
             let cfg = try Config.load(path: flags.value("config"))
             try cfg.validate()
+            let endpoint = try cfg.resolveEndpoint(requireCloudAPIKey: false)
             print("ok \(path)")
             print("capture \(cfg.capture.maxFPS) fps, max_edge \(cfg.capture.maxEdge), threshold \(cfg.capture.changeThreshold)")
             print("image   \(cfg.image.format) q\(cfg.image.quality)")
             print("ax      max_elements \(cfg.ax.maxElements), budget \(cfg.ax.budgetMS) ms")
             print("input   \(cfg.input.mode)")
-            print("server  \(cfg.transport.baseURL)")
+            print("endpoint \(endpoint.kind.rawValue)")
+            print("server  \(endpoint.baseURL)")
+            if let model = endpoint.model {
+                print("model   \(model)")
+            }
             print("prompt  temperature \(cfg.prompt.temperature), top_p \(cfg.prompt.topP), "
                   + "max_tokens \(cfg.prompt.maxTokens), max_elements \(cfg.prompt.maxElements)")
             print("log     \(cfg.log.dir)")
@@ -142,7 +171,6 @@ enum Command {
         }
         cfg.input.mode = modeName
 
-        let token = ProcessInfo.processInfo.environment["GAMMA_SKYDIVE_TOKEN"]
         let clock = SessionClock()
         let session = SessionState(id: SessionState.newID(), task: task)
 
@@ -158,7 +186,7 @@ enum Command {
         let transport: ModelTransport
         let client: ModelClient?
         do {
-            let c = try ModelClient(baseURL: cfg.transport.baseURL, token: token, config: cfg.transport)
+            let c = try ModelClient(config: cfg)
             client = c
             transport = c
         } catch {

@@ -1,7 +1,7 @@
 # 客户端骨架（Client Skeleton）
 
 - 状态：骨架 / v0.9
-- 最后更新：2026-12-22
+- 最后更新：2026-12-28
 - 范围：本机进程的架构、模块边界、内部接口、提示词装配、动作语义、安全规则、日志与恢复
 - 权威性：本文档是**客户端架构与本地契约**的权威来源。跨端 HTTP/SSE 契约见 `docs/server-skeleton.md` §4；两者冲突时以服务端文档的 API 定义为准，并在同一提交内修正本文档引用。
 
@@ -76,6 +76,7 @@
 │  GammaSkydiveTransport                                                                    │
 │  ┌───────────────────────────────────────────────────────────────────────────────────┐  │
 │  │ ModelClient: POST /v1/chat/completions（流式 + 非流式校验）                       │  │
+│  │ local 网关 / cloud OpenAI 兼容端点 · ResolvedEndpoint 统一解析                    │  │
 │  │ SSEParser 字节切行 · [DONE] · 流内 error · X-Model-Version                        │  │
 │  │ 429/503 指数退避（默认 3 次）· 504 降 max_tokens 重试一次 · 取消/断连             │  │
 │  └───────────────────────────────────────────────────────────────────────────────────┘  │
@@ -159,7 +160,7 @@ client/
       InputTap.swift         # 用户优先与急停
       OpenTarget.swift       # open 语义
     GammaSkydiveTransport/
-      ModelClient.swift      # transport：/v1/chat/completions 流式与非流式
+      ModelClient.swift      # transport：local /v1/chat/completions 与 cloud /chat/completions 流式与非流式
     GammaSkydiveCLI/
       CLI.swift              # gamma-skydive 入口
       BenchRunner.swift      # bench 子命令：逐 case 发 /v1/chat/completions、评首动作
@@ -195,14 +196,14 @@ client/
 
 | 命令 | 作用 | 关键参数 |
 |---|---|---|
-| `doctor` | 检查屏幕录制 / 辅助功能 / 事件投递权限与 `/healthz`、`/readyz` | `--config PATH` |
-| `config check` | 加载并校验配置，打印生效值（含 `prompt.*` 与 `transport.retries`） | `--config PATH` |
+| `doctor` | 检查屏幕录制 / 辅助功能 / 事件投递权限；local 探测 `/healthz`、`/readyz`，cloud 显示 endpoint、模型名与 api key 是否已配置且不探测 healthz/readyz | `--config PATH` |
+| `config check` | 加载并校验配置，打印生效值（含 active endpoint、cloud base_url/model、`prompt.*` 与 `transport.retries`），不打印 api key | `--config PATH` |
 | `run` | 跑一个任务 | `--task TEXT`、`--mode dry_run\|drive`、`--yes`、`--config PATH` |
 | `bench` | 冻结截图上复放单步，评第一个动作与首动作延迟；加 `--full` 时跑完整任务并评结果 | `--manifest PATH`、`--runs N`、`--case NAME`、`--json`、`--config PATH`、`--full`、`--mode dry_run\|drive`、`--yes` |
 | `replay` | 按步打印已记录会话 | `<session>`、`--config PATH` |
 
 - `drive` 必须带 `--yes` 才允许真实注入；默认 `dry_run`
-- 服务端 token 不写入配置，只读环境变量 `GAMMA_SKYDIVE_TOKEN`（`Authorization: Bearer`）
+- 服务端 token 不写入配置，只读环境变量 `GAMMA_SKYDIVE_TOKEN`（local 端点 `Authorization: Bearer`）；cloud 端点 API key 同样不写入配置，只读环境变量 `GAMMA_SKYDIVE_CLOUD_API_KEY`；`transport.endpoint=cloud` 且该变量缺失或为空时，在建立模型客户端前报错并返回非零退出码，不回退 local
 - 参数写法：`--key value`，也接受 `--key=value`；布尔开关（如 `--yes`）不吞掉后面的参数
 - 退出码：`0` 任务 `done`、检查通过或 bench 全过，`1` 失败/未完成，`2` 用法错误
 - 另一个可执行目标 `self-check` 跑纯逻辑自检，见 §13
@@ -277,7 +278,7 @@ ElementTable { id: string, frame_id: string, built_ts: int, elements: [Element] 
 
 ### 4.3 提示词与请求组装
 
-客户端每步发 `POST /v1/chat/completions`，请求体由 `PromptBuilder.stepRequest` 生成：
+客户端每步发 `POST /v1/chat/completions`（cloud 端点为 `POST {transport.cloud.base_url}/chat/completions`），请求体由 `PromptBuilder.stepRequest` 生成，经 `ResolvedEndpoint.prepare` 按端点补齐字段：
 
 - `messages[0]`：`role=system`，固定规则 + 动作 DSL 语义 + 当前 `caps`（跨步不变，利于 prefix cache）
 - `messages[1]`：`role=user`，`content` 数组 = 1 个 `text` part + 1 个 `image_url` part（JPEG base64 data URL）
@@ -298,7 +299,7 @@ ElementTable { id: string, frame_id: string, built_ts: int, elements: [Element] 
 <≤800 字符，空则为 (无)>
 ```
 
-- 请求字段：`messages`、`temperature`、`top_p`、`max_tokens`、`stream=true`、`chat_template_kwargs: {"enable_thinking": false}`、`guided_grammar: ActionsGrammar.ebnf`、`stream_options: {"include_usage": true}`；不发 `model` / `n` / `response_format` / `guided_decoding` / `logprobs` / `structured_outputs`
+- 请求字段：`messages`、`temperature`、`top_p`、`max_tokens`、`stream=true`、`chat_template_kwargs: {"enable_thinking": false}`、`guided_grammar: ActionsGrammar.ebnf`、`stream_options: {"include_usage": true}`；`local` 端点不发 `model`，`cloud` 端点附加 `"model": "<transport.cloud.model>"`；两种端点都不发 `n` / `response_format` / `guided_decoding` / `logprobs` / `structured_outputs`
 - 默认参数来自 `prompt.*`：`temperature=0.1`、`top_p=0.9`、`max_tokens=512`、`max_elements=120`、`history_limit=8`
 - system 规则包含多步骤推进与收尾约束（未完成全部要求不得 `done`；完成信息收集后若任务还要求发送/提交/转告，必须继续操作对应应用；任务文本已说明当前状态完成并要求输出 `done` 时直接输出 `done`，不要为了确认再点保存、提交或加入类按钮）、动作语义（`move` 移动鼠标到目标悬停、`drag x1 y1 x2 y2` 拖拽、`focus #N` 只聚焦不点击不输入、`point` 只做位置高亮不移动鼠标不点击）、浏览器只操作网页内容并使用页面搜索框、在列表/搜索结果页用正数像素 `dy`（示例 300–600）的 `scroll` 查看后续条目而不点进详情页、`press cmd+[` 返回上一页、按截图坐标点击元素表未列出的控件、元素编号只能取当前 `[elements]` 中列出的编号（不得复用上一帧或编造编号，也不得写成 `#0`）、用 `say` 逐条记录截图中明确可见的条目且不得编造或混拼、`say` 会覆盖原笔记、按页面从上到下的顺序累积条目（每滚动一次先补录新出现的条目，不用后面的条目替换前面的，达到数量后停止滚动）、笔记与待发送消息保持简洁（每条只写序号、截短标题、价格与评分，总长 ≤ 300 字）、点击输入框后即使提示 `NO EFFECT` 也可继续 `type "内容"`、输入框为 `textfield` / `textarea` / `searchfield` 时用 `click #N` 后 `type "内容"` 并用 `press enter` 发送、带 `(focused)` 的控件当前已有输入焦点可直接 `type "内容"` 不必再点、目标会话未打开时先点击消息列表或搜索结果中的会话条目，聊天窗口已打开时直接输入底部输入框而不要点击窗口顶部的聊天标题/联系人名/头像等操作原则、Preview 调整亮度/饱和度用 `alt+cmd+c` 打开「调整颜色」面板（勿点检查器/旋转/移除背景）拖动曝光/饱和度滑块后 `cmd+s` 保存、访达逐个重命名后选中项可能仍是刚改名的文件（改下一个前按最新截图与元素表确认，批量改名可在终端用单条 `for` 命令）、每一步都必须包含操作界面的动作、勿连续多步只输出 `say`、终端先看截图底部当前输入行（已显示完整命令或正在等待执行只按 `press enter`，勿再 `type` 或 `ctrl+u`；输入行为空勿按 `ctrl+u`，无效果也勿重复按；终端停在续行提示（如 `for>`、`cmdand for>`）或引号未闭合时先 `press ctrl+c` 中断回到普通提示符；只有普通输入行确实粘着残留文字并出现 `command not found` 才按一次 `press ctrl+u`，下一步把整条命令放在一个 `type "..."` 里输入并紧接着 `press enter`，尽量同一步完成，勿拆成多次 `type`、带换行或反复叠加输入；找文件用 `mdfind -name` 或 `find ~/Desktop`，勿 `find /`；写剪贴板用 `printf '%s' '内容' | pbcopy`；执行后 `wait 1000` 查看输出；勿为简单任务安装第三方包）、读取 PDF 在终端用一条 `for f in 目录/*.pdf; do echo "=== $(basename "$f") ==="; osascript -l JavaScript -e 'function run(argv){ ObjC.import("PDFKit"); return ObjC.unwrap($.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(argv[0])).string); }' "$f" | awk 'NR<=13{ if(/@/)seen=1; print; next } /@/ && !seen { if(NR>14) print prev; print; exit } {prev=$0}'; done` 一次读取目录内全部 PDF（每篇输出前 13 行与邮箱行/跨行邮箱上一行，必须保留 `ObjC.import("PDFKit")` 且 `$f` 放在 JXA 单引号外，勿依赖 `pdftotext` 或第三方库）；终端 textarea 保留最新约 4000 字符可直接读取，不滚动终端、不依赖截图 OCR；第一作者取作者行最左边第一个姓名（忽略 →、*、上标等标记），邮箱按姓名拼音对应；生成或修改 `.xlsx` 直接在终端用 `osascript` 完成建表、写入与导出，不先 `open "Numbers Creator Studio"` 也不点 Numbers 界面：新建用 `set d to make new document`、`tell table 1 of sheet 1 of d`、`set value of cell "A1"`/`"B1"`/`"C1"` 写表头、数据从 `A2` 起逐行写、`export d to POSIX file "/完整路径/文件名.xlsx" as Microsoft Excel`（AppleScript 的 `A1` 导出后 Numbers 会在 xlsx 第一行附加表格名、表头落第 2 行、数据第 3 行起，校验兼容该 offset 1 布局）；值从 `[notes]` 原样写入，单位写 PDF 原文完整名称（含院系与学校全称，不简写），不改写邮箱；导出命令无输出、回到命令提示符即成功，下一步直接 `done`，勿反复 `press enter` 或重复执行命令；修改已有 `.xlsx` 时先 `osascript -e 'tell application "Numbers Creator Studio" to get name of every document'` 确认文档名，再 `osascript -e 'tell application "Numbers Creator Studio" to set value of cell "E3" of table 1 of sheet 1 of document 1 to "值或公式"'` 写每个目标单元格，最后 `osascript -e 'tell application "Numbers Creator Studio" to export front document to POSIX file "/完整路径/文件名.xlsx" as Microsoft Excel'` 覆盖导出），不要逐格点击界面；在 Numbers 界面里编辑已有 `.xlsx` 后按 `cmd+s` 不会写回原 `.xlsx`，填完表后同样要在终端执行一次上述导出命令覆盖目标文件（新建文件则写要保存的完整路径），提示 `ok` 后再 `done`（只填好单元格或只按过 `cmd+s` 还没导出时不能输出 `done`），也可用「文件」>「导出为」>「Excel…」导出；填完表格前不要打开终端或切换到其它应用，所有目标单元格填好、最后一个单元格按一次 `enter` 提交后下一步才 `open "终端"` 执行导出，不要反复点击已填好的单元格、不要重复按 `enter`、不要用 `cmd+s` 保存、也不要在导出前再检查表格，误提前切到终端先 `open "Numbers Creator Studio"` 回到文档；TextEdit 修改已有文档后必须 `cmd+s` 保存且标题栏不再显示「已编辑」；查找替换先点查找栏「替换」复选框展开两个输入框，上方为搜索框（可能残留旧搜索词）、下方为「替换为」框，用 `type #N` 整值写入要查找的词和新词、不要写反或重复追加，点「全部」后计数为 0 或正文改好即关闭查找栏直接保存，勿反复点「全部」「完成」或全选；Numbers 新建工作表用最顶部菜单栏的「插入」>「工作表」（或工作表标签栏左端加号），勿点窗口工具栏里的「插入」按钮（打开的是公式/求和下拉菜单）或右侧「复制工作表」，新表默认名如「工作表 1」，在右侧「工作表名称」文本框改名；新建表格默认带标题行和表头列，导出 xlsx 时左上角会多出一行表格名，填数据前先在右侧「表格」面板取消「标题行」「标题列」或确认表头与数据落在任务要求的单元格；新建工作簿可先 `press cmd+n` 选空白模板；计算合计/总和/平均值勿心算，用公式（如 `=SUM(A2:A20)`）或终端 `python3 -c`；Numbers 中从 xlsx 导入的时间列会被识别为日期/时间，直接对时间列 `SUM` 会显示「公式错误」，只填任务要求的单元格、不要修改任务没要求改的原有汇总单元格（即使显示公式错误），时间按小时求和用 `=SUM(HOUR(起始:结束))+SUM(MINUTE(起始:结束))/60` 再乘时薪（如 `=(SUM(HOUR(B3:B7))+SUM(MINUTE(B3:B7))/60)*F3`），也可直接填正确数值结果；单元格显示「公式错误」时点击该单元格直接 `type` 新公式再 `press enter` 替换；公式输入并按 `enter` 后若单元格已显示数值或「公式结果」说明已生效，不要再点击该单元格或公式编辑栏的「好」按钮，下一步直接 `open "终端"` 执行导出命令；表格单元格点击后即使提示 `NO EFFECT` 也可直接 `type`（单元格不在元素表时按截图坐标点击）；连续填一列时先点第一个目标单元格，之后 `type` + `press enter` 让选中项自动下移，不要重新按编号选下一格；单元格显示「正在编辑」时直接 `type` + `press enter`，不要再次点击；`done` 校验提示词要求结合动作记录与前后两张图逐项核对任务要求，任务未指定条目数量时以动作记录中实际读取并写入/导出的条目数为准、不得猜测或脑补屏幕上不存在的文件或条目，修改或保存本地文件的任务必须能在动作记录中看到保存/导出证据（如 `cmd+s`、导出覆盖目标文件），只改完界面没有保存时输出 `reject`；Numbers 表格任务必须能看到导出覆盖目标 `.xlsx` 的动作记录，Numbers 里的 `cmd+s` 不算保存到 `.xlsx`，只有 `cmd+s` 时输出 `reject`
 - system 规则另含本轮补充的 Chrome、TextEdit、终端与作者表约束：Chrome 用 `press cmd+l` 聚焦地址栏后输入网址（不要点右上角坐标）、打开密码管理用 `chrome://password-manager/passwords`、网页保存 PDF 用 `cmd+p` 后在原生「Save」窗口用 `cmd+shift+g` 输入绝对路径保存；TextEdit 修改后 `cmd+s` 直到「已编辑」消失、编辑后编号整体变化需按最新表操作、查找替换后可直接保存（查找栏可保持打开）、段落对齐在光标已位于标题段落时直接点「居中对齐」且不反复点击正文、字体用 `cmd+t` 或终端 `textutil -convert txt` + `textutil -convert rtf -font "Times New Roman"`、导出 PDF 点最顶部菜单栏「文件」>「导出为PDF…」且不点窗口左上角红黄绿按钮；终端递归复制用 `find ... -print0 | xargs -0 -I{} cp {} 目标/` 或 `-exec ... +`，不要用 `-exec ... \;`；作者表读完 PDF 后立即用一条 `type "osascript ..."` + `press enter` 建表导出，不要用 `say` 复述或输出空响应
@@ -431,23 +432,30 @@ recorder.replay(session: str) -> Iterator[StepRecord]
 
 ### 5.1 HTTP 接口
 
-客户端只使用以下路径（旧 `/v1/step`、`/v1/plan`、`/v1/verify` 已从服务端移除，返回 404）：
+`run`、`bench`、`bench --full`、`doctor`、`config check` 与悬浮壳统一经 `Config.resolveEndpoint` 解析 `ResolvedEndpoint`（`client/Sources/GammaSkydiveCore/Config.swift`），不各自拼接 URL 或认证头。
+
+| endpoint | 推理请求 | 认证 | health/ready |
+|---|---|---|---|
+| `local` | `POST {transport.base_url}/v1/chat/completions` | `GAMMA_SKYDIVE_TOKEN` 非空时带 `Authorization: Bearer <token>` | `GET /healthz`、`GET /readyz`（doctor 自检；fullbench 启动前探测 `/readyz`） |
+| `cloud` | `POST {transport.cloud.base_url}/chat/completions`（base 已含 `/v1`，构造时去除末尾斜杠，不重复拼 `/v1`） | 必带 `Authorization: Bearer <GAMMA_SKYDIVE_CLOUD_API_KEY>` | 无；doctor 与 fullbench 不请求 `/healthz`、`/readyz` |
+
+客户端对 local 服务端只使用以下路径（旧 `/v1/step`、`/v1/plan`、`/v1/verify` 已从服务端移除，返回 404）：
 
 | 方法 | 路径 | 调用位置 | 必要性 |
 |---|---|---|---|
 | POST | `/v1/chat/completions`（`stream=true`） | `loop.run` 每步动作生成 | 必需 |
 | POST | `/v1/chat/completions`（非流式） | 解析到 `done` 且 `loop.verify_before_done=true` 时做前后帧校验 | 条件 |
 | GET | `/healthz` | `gamma-skydive doctor` | 仅自检 |
-| GET | `/readyz` | `gamma-skydive doctor` | 仅自检 |
+| GET | `/readyz` | `gamma-skydive doctor`、`gamma-skydive bench --full` 启动前 | 仅自检 |
 
 - `run` 启动前不探测 `/readyz`，直接发首步请求；服务端未就绪时表现为首个请求失败。
 - 不使用 `/metrics`；规划（纯文本 chat 请求）未实现调用点。
-- `GAMMA_SKYDIVE_TOKEN` 非空时所有请求携带 `Authorization: Bearer <token>`；流式请求带 `Accept: text/event-stream`，非流式带 `Accept: application/json`。
+- 流式请求带 `Accept: text/event-stream`，非流式带 `Accept: application/json`；cloud 端点请求体附加 `model`，local 不带 `model`。
 - 非 2xx 抛 `InferenceError.http(status:body:)`，解析错误体 `{"error":{message,type,code}}`；429/503/504 可重试（`InferenceError.retryable`）。`ModelClient` 对 429/503 做指数退避（初始 0.5 s，最多 `transport.retries` 次，默认 3）；504 只重试一次且将 `max_tokens` 减半；400/401/413/404 不重试；流已输出 content 后不重试；网络 `URLError` 按 `network_error` 可重试；取消静默结束。
 - 流内 `error` chunk（`data: {"error":...}` 后跟 `[DONE]`）抛 `InferenceError.stream`，`Loop` 记 `stream_error`。
 - SSE 按字节切行并保留空行，空行是事件分隔符；保留跨块半行缓冲。`data: [DONE]` 结束读取并产出 `.done`；`usage` chunk 的 `choices` 为空数组，正常映射为 `.usage`；畸形 chunk 产出 `.error(code:"bad_chunk")`。
 - 响应头 `X-Model-Version` 优先作为 `model`；chunk/响应体里的 `model` 作为兜底。
-- 若设置了服务端 token，`/readyz`/`/healthz` 同样携带；`doctor` 打印 `/readyz` 响应体。
+- local 端点设置了 `GAMMA_SKYDIVE_TOKEN` 时，`/readyz`/`/healthz` 同样携带；`doctor` 打印 `/readyz` 响应体；cloud 端点不提供 health/ready 路径。
 
 ## 6. 主循环
 
@@ -735,7 +743,10 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 | `gate.stale_ms` | 1500 | 坐标动作对应的帧超过此龄期且屏幕有变化即拒绝 |
 | `gate.pointer_tolerance` | `standard` | `sensitive` / `standard` / `assistive` |
 | `redact.apps` | `[]` | 排除应用的 bundle id |
-| `transport.base_url` | `http://10.10.10.1:8080` | MacBook 直连 Spark 的网关地址 |
+| `transport.endpoint` | `local` | 模型端点：`local`（私有化网关）或 `cloud`（OpenAI 兼容云端点） |
+| `transport.base_url` | `http://10.10.10.1:8080` | 仅 `endpoint=local` 使用；MacBook 直连 Spark 的网关地址 |
+| `transport.cloud.base_url` | `https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1` | 仅 `endpoint=cloud` 使用；合法 http(s) URL，已含 `/v1`，客户端自动去除末尾斜杠后拼接 `/chat/completions` |
+| `transport.cloud.model` | `qwen4-35b-a3b` | 仅 `endpoint=cloud` 使用；非空，写入请求体 `model` 字段 |
 | `transport.connect_ms` | 2000 | 建连超时；当前未接入 `URLSession` 配置 |
 | `transport.first_byte_ms` | 8000 | 单次请求等待上限（`timeoutIntervalForRequest`，与 `timeout_ms` 取较小值） |
 | `transport.timeout_ms` | 30000 | 资源总超时；`done` 校验请求复用此值 |
@@ -755,9 +766,9 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 | `log.dir` | `~/.gamma-skydive/sessions` | — |
 | `log.retain_days` | 7 | — |
 
-配置加载时做 schema 校验，未知键报错而非忽略。
+配置加载时做 schema 校验，未知键报错而非忽略（含 `transport.cloud` 内未知键）；`transport.endpoint` 只能是 `local` / `cloud`，`transport.cloud.base_url` 必须是合法 http(s) URL，`transport.cloud.model` 非空。未配置任何新键时默认 `endpoint=local`，行为与旧配置一致。
 
-服务端认证 token 不进配置文件：只从环境变量 `GAMMA_SKYDIVE_TOKEN` 读取，作为 `Authorization: Bearer <token>` 发送；为空则不带该头。
+认证凭据不进配置文件：local 端点从环境变量 `GAMMA_SKYDIVE_TOKEN` 读取，非空时作为 `Authorization: Bearer <token>` 发送，为空则不带该头；cloud 端点只从环境变量 `GAMMA_SKYDIVE_CLOUD_API_KEY` 读取，作为 `Authorization: Bearer <key>` 发送，`endpoint=cloud` 且该变量空/缺失时在建立模型客户端前报错并以非零退出码结束（不回退 local），`config check` 不打印 key 明文，`doctor` 只显示 api key 已配置/缺失。
 
 悬浮壳没有新增配置键：启动的初始模式取 `input.mode`，`--mode` 可覆盖，面板内按钮按会话切换；`--full-access` 也只作为启动参数，不落配置；面板位置不属于配置，存在 `UserDefaults`（`gamma.skydive.shell.x` / `gamma.skydive.shell.top`）。
 
@@ -817,7 +828,7 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 
 失败分类固定为四类，便于定位：定位错、理解错、执行错、验证错。
 
-自检：`cd client && swift run self-check` 跑纯逻辑检查（坐标换算、变化门控、元素表与 stale、DSL、动作文法与校验、提示词组装、流式行缓冲、SSE 与 chunk 映射、配置、基准评分、主循环），全绿时退出码 0；2026-12-22 为 631 项通过。Command Line Tools 不带 XCTest，因此检查以普通可执行目标实现；迁移到 Xcode 后可平移为 XCTest。
+自检：`cd client && swift run self-check` 跑纯逻辑检查（坐标换算、变化门控、元素表与 stale、DSL、动作文法与校验、提示词组装、流式行缓冲、SSE 与 chunk 映射、配置与端点解析、基准评分、主循环），全绿时退出码 0；2026-12-28 为 686 项通过。Command Line Tools 不带 XCTest，因此检查以普通可执行目标实现；迁移到 Xcode 后可平移为 XCTest。
 
 ### 13.1 与服务端联调结论（2026-12-17）
 
@@ -933,3 +944,4 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 | 2026-12-21 | §7.1 / §8.4 补充 `open` 的激活语义：开启激活时打开回调后用 `activate(options: [.activateAllWindows])` 把目标应用拉到前台，并等待目标 PID 成为前台（最多 1.5 s + 200 ms）后才返回；§13 自检保持 629 项 | 第四轮 Numbers/作者表定向优化中，`open "终端"` 返回时下一帧有时仍显示 Numbers，导致模型继续操作旧窗口；该激活等待保留，其余未带来通过率提升的 Prompt / Loop / manifest 改动已回退 |
 | 2026-12-22 | §4.2 新增终端前台窗口 `textarea` 特例：frame 先裁剪到 `frame.mapping.display` 可见范围再换算截图坐标，`value` 保留末尾最多 4000 字符（不再按 60 字符截断）；§7.4 同步；§4.3 system 规则把 PDF 读取改为终端一条 `for` 命令一次读取目录内全部 PDF（`ObjC.import("PDFKit")`、前 13 行与邮箱行 `awk` 过滤、`$f` 放单引号外、第一作者取作者行最左姓名、邮箱按拼音对应、textarea 约 4000 字符不滚动终端）；Numbers 新建/修改 `.xlsx` 改为直接在终端 `osascript` 一步建表（`make new document`、`set value of cell "A1"/"B1"/"C1"` 表头、`A2` 起数据、`export d`）并写完整单位、导出无输出即成功直接 `done`；`verifyTemplate` 补「未指定条目数量时以动作记录实际读取并写入/导出的条目数为准，不得脑补」；§13 自检 631 项；`PromptChecks` 同步断言 | fullbench 第七轮 `osw-authors-table` 复盘：Terminal 的 `AXTextArea` frame 顶部越界导致文本区不进元素表、模型只能截图读小字；旧窗口与会话恢复污染终端与 Numbers 状态；JXA 模板缺 `ObjC.import`、第一作者取错、单位简写、Numbers 导出 xlsx 行偏移与 verify 误判导致长期失败；修复后单测 3/3、全量 9/9 通过、`falseDone=0` |
 | 2026-12-22 | §4.2 浏览器元素表过滤改为按窗口过滤（含 `AXWebArea` 的窗口只留网页子树、无网页的原生保存/打印窗口保留全量、有焦点窗口时丢弃后台窗口）；§4.3 补 Chrome 地址栏/密码页/保存 PDF、TextEdit 保存/对齐/字体/导出 PDF、终端安全递归复制与作者表读完立即导出等 system 规则说明；§15 本行 | fullbench 第八轮：Chrome 密码与网页导出 PDF 因原生保存窗口不含 `AXWebArea` 被过滤掉、地址栏不在元素表而失败；TextEdit 保存/对齐/字体/导出 PDF 与终端 `find -exec ... \;` 转义、作者表读完后只 `say` 等提示词缺口导致 8 个用例失败，回测由 11/19 提升到 16/19、`falseDone=0` |
+| 2026-12-28 | 新增 `transport.endpoint`、`transport.cloud.base_url`、`transport.cloud.model` 与统一端点解析 `ResolvedEndpoint`；cloud 请求 `{cloud.base_url}/chat/completions` 并带 `Authorization: Bearer <GAMMA_SKYDIVE_CLOUD_API_KEY>` 与 `model`，local 保持 `{base_url}/v1/chat/completions` 不发送 `model`；缺 key 建立客户端前报错退出；`doctor` cloud 模式显示 endpoint/模型/api key 状态且不探测 healthz/readyz，`config check` 打印 active endpoint 与 base_url/model 且不打印 key；`fullbench` cloud 模式跳过 `/readyz`；`ChatRequest` 新增可选 `model`；统一调用方（`run` / `bench` / `bench --full` / `doctor` / `config check` / 悬浮壳）；§3.1 / §4.3 / §5.1 / §10 / §13 同步；自检 686 项 | 日常开发需要在私有化 local 网关与 OpenAI 兼容云端之间按配置切换，同时不把 API key 写入配置文件或日志 |

@@ -413,11 +413,10 @@ final class ShellController: NSObject, NSWindowDelegate {
         let elements = AXElementSource(options: cfg.ax)
         let runner = MacActionRunner(config: cfg, clock: clock, ax: elements,
                                      mode: mode == "drive" ? .drive : .dryRun)
-        let token = ProcessInfo.processInfo.environment["GAMMA_SKYDIVE_TOKEN"]
         let client: ModelClient
         let recorder: JSONLRecorder
         do {
-            client = try ModelClient(baseURL: cfg.transport.baseURL, token: token, config: cfg.transport)
+            client = try ModelClient(config: cfg)
             recorder = try JSONLRecorder(root: cfg.log.dir, session: session.id)
         } catch {
             content.clearInput()

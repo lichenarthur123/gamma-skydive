@@ -163,7 +163,28 @@ public struct Config: Codable, Equatable, Sendable {
     }
 
     public struct Transport: Codable, Equatable, Sendable {
+        public struct Cloud: Codable, Equatable, Sendable {
+            public var baseURL: String = "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1"
+            public var model: String = "qwen4-35b-a3b"
+
+            public init() {}
+
+            enum CodingKeys: String, CodingKey {
+                case baseURL = "base_url"
+                case model
+            }
+
+            public init(from decoder: Decoder) throws {
+                let d = try decoder.container(keyedBy: CodingKeys.self)
+                let def = Cloud()
+                baseURL = try d.decodeIfPresent(String.self, forKey: .baseURL) ?? def.baseURL
+                model = try d.decodeIfPresent(String.self, forKey: .model) ?? def.model
+            }
+        }
+
+        public var endpoint: String = "local"
         public var baseURL: String = "http://10.10.10.1:8080"
+        public var cloud = Cloud()
         public var connectMS: Int = 2000
         public var firstByteMS: Int = 8000
         public var timeoutMS: Int = 30000
@@ -172,7 +193,9 @@ public struct Config: Codable, Equatable, Sendable {
         public init() {}
 
         enum CodingKeys: String, CodingKey {
+            case endpoint
             case baseURL = "base_url"
+            case cloud
             case connectMS = "connect_ms"
             case firstByteMS = "first_byte_ms"
             case timeoutMS = "timeout_ms"
@@ -182,7 +205,9 @@ public struct Config: Codable, Equatable, Sendable {
         public init(from decoder: Decoder) throws {
             let d = try decoder.container(keyedBy: CodingKeys.self)
             let def = Transport()
+            endpoint = try d.decodeIfPresent(String.self, forKey: .endpoint) ?? def.endpoint
             baseURL = try d.decodeIfPresent(String.self, forKey: .baseURL) ?? def.baseURL
+            cloud = try d.decodeIfPresent(Cloud.self, forKey: .cloud) ?? def.cloud
             connectMS = try d.decodeIfPresent(Int.self, forKey: .connectMS) ?? def.connectMS
             firstByteMS = try d.decodeIfPresent(Int.self, forKey: .firstByteMS) ?? def.firstByteMS
             timeoutMS = try d.decodeIfPresent(Int.self, forKey: .timeoutMS) ?? def.timeoutMS
@@ -337,7 +362,7 @@ public struct Config: Codable, Equatable, Sendable {
         "input": ["mode", "ax_first", "ax_type_settle_ms", "click_hover_ms", "click_hold_ms"],
         "gate": ["stale_ms", "pointer_tolerance", "confirm", "max_clicks_per_sec"],
         "redact": ["apps"],
-        "transport": ["base_url", "connect_ms", "first_byte_ms", "timeout_ms", "retries"],
+        "transport": ["endpoint", "base_url", "cloud", "connect_ms", "first_byte_ms", "timeout_ms", "retries"],
         "prompt": ["temperature", "top_p", "max_tokens", "max_elements", "history_limit", "verify_max_tokens"],
         "loop": ["max_steps", "max_actions_per_step", "no_progress_limit", "verify_before_done"],
         "log": ["dir", "retain_days"],
@@ -352,8 +377,18 @@ public struct Config: Codable, Equatable, Sendable {
             for key in body.keys where !allowed.contains(key) {
                 throw ConfigError.unknownKey("\(section).\(key)")
             }
+            if section == "transport", let cloud = body["cloud"] {
+                guard let cloudBody = cloud as? [String: Any] else {
+                    throw ConfigError.invalidJSON("section transport.cloud must be an object")
+                }
+                for key in cloudBody.keys where !cloudKnownKeys.contains(key) {
+                    throw ConfigError.unknownKey("transport.cloud.\(key)")
+                }
+            }
         }
     }
+
+    static let cloudKnownKeys: Set<String> = ["base_url", "model"]
 
     public func validate() throws {
         guard (0.5...10).contains(capture.maxFPS) else { throw ConfigError.invalidValue("capture.max_fps") }
@@ -397,6 +432,129 @@ public struct Config: Codable, Equatable, Sendable {
         guard (1...20).contains(loop.noProgressLimit) else { throw ConfigError.invalidValue("loop.no_progress_limit") }
         guard log.retainDays >= 0 else { throw ConfigError.invalidValue("log.retain_days") }
         guard URL(string: transport.baseURL) != nil else { throw ConfigError.invalidValue("transport.base_url") }
+        guard ["local", "cloud"].contains(transport.endpoint) else {
+            throw ConfigError.invalidValue("transport.endpoint")
+        }
+        guard Config.isHTTPURL(transport.cloud.baseURL) else {
+            throw ConfigError.invalidValue("transport.cloud.base_url")
+        }
+        guard !transport.cloud.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw ConfigError.invalidValue("transport.cloud.model")
+        }
+    }
+
+    static func isHTTPURL(_ value: String) -> Bool {
+        guard let url = URL(string: value),
+              let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = url.host, !host.isEmpty
+        else { return false }
+        return true
+    }
+
+    public static let tokenEnv = "GAMMA_SKYDIVE_TOKEN"
+    public static let cloudAPIKeyEnv = "GAMMA_SKYDIVE_CLOUD_API_KEY"
+
+    public func resolveEndpoint(environment: [String: String] = ProcessInfo.processInfo.environment,
+                                requireCloudAPIKey: Bool = true) throws -> ResolvedEndpoint
+    {
+        switch transport.endpoint {
+        case "cloud":
+            let rawKey = environment[Config.cloudAPIKeyEnv]?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if rawKey.isEmpty && requireCloudAPIKey {
+                throw EndpointResolutionError.missingCloudAPIKey(Config.cloudAPIKeyEnv)
+            }
+            var base = transport.cloud.baseURL
+            while base.hasSuffix("/") { base.removeLast() }
+            return ResolvedEndpoint(kind: .cloud,
+                                    baseURL: base,
+                                    model: transport.cloud.model,
+                                    token: rawKey.isEmpty ? nil : rawKey)
+        default:
+            let rawToken = environment[Config.tokenEnv] ?? ""
+            return ResolvedEndpoint(kind: .local,
+                                    baseURL: transport.baseURL,
+                                    model: nil,
+                                    token: rawToken.isEmpty ? nil : rawToken)
+        }
+    }
+}
+
+public enum EndpointResolutionError: Error, CustomStringConvertible, Equatable {
+    case missingCloudAPIKey(String)
+    case invalidBaseURL(String)
+
+    public var description: String {
+        switch self {
+        case .missingCloudAPIKey(let key):
+            return "missing environment variable \(key): required when transport.endpoint is cloud"
+        case .invalidBaseURL(let value):
+            return "invalid endpoint base url: \(value)"
+        }
+    }
+}
+
+public enum TransportEndpoint: String, Equatable, Sendable {
+    case local
+    case cloud
+}
+
+public struct ResolvedEndpoint: Equatable, Sendable {
+    public let kind: TransportEndpoint
+    public let baseURL: String
+    public let model: String?
+    public let token: String?
+
+    public init(kind: TransportEndpoint, baseURL: String, model: String? = nil, token: String? = nil) {
+        self.kind = kind
+        self.baseURL = baseURL
+        self.model = model
+        self.token = token
+    }
+
+    public var isCloud: Bool { kind == .cloud }
+    public var providesHealthProbes: Bool { kind == .local }
+
+    public func chatCompletionsURL() throws -> URL {
+        switch kind {
+        case .local:
+            guard let base = URL(string: baseURL),
+                  let url = URL(string: "/v1/chat/completions", relativeTo: base)?.absoluteURL
+            else {
+                throw EndpointResolutionError.invalidBaseURL(baseURL + "/v1/chat/completions")
+            }
+            return url
+        case .cloud:
+            var base = baseURL
+            while base.hasSuffix("/") { base.removeLast() }
+            let full = base + "/chat/completions"
+            guard let url = URL(string: full), let scheme = url.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https", let host = url.host, !host.isEmpty
+            else {
+                throw EndpointResolutionError.invalidBaseURL(full)
+            }
+            return url
+        }
+    }
+
+    public func probeURL(path: String) throws -> URL {
+        guard providesHealthProbes, let base = URL(string: baseURL),
+              let url = URL(string: path, relativeTo: base)?.absoluteURL
+        else {
+            throw EndpointResolutionError.invalidBaseURL(baseURL + path)
+        }
+        return url
+    }
+
+    public func authorizationHeaderValue() -> String? {
+        guard let token, !token.isEmpty else { return nil }
+        return "Bearer \(token)"
+    }
+
+    public func prepare(_ request: ChatRequest) -> ChatRequest {
+        var prepared = request
+        prepared.model = isCloud ? model : nil
+        return prepared
     }
 }
 
