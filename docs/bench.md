@@ -1,7 +1,7 @@
 # 客户端基准（Bench）
 
-- 状态：v0.7
-- 最后更新：2026-12-22
+- 状态：v0.8
+- 最后更新：2026-12-28
 - 范围：单步与完整任务两类基准、manifest 契约、报表与 fixture 生产流程
 - 权威性：本文档是**客户端基准契约**的权威来源。动作语法与提示词组装见 `docs/client-skeleton.md` §4.3、§7；请求字段见 `docs/server-skeleton.md` §4.2。
 
@@ -10,11 +10,11 @@
 Bench 有两个层级，共用一套结论输出：
 
 - **stepbench**：给定一张冻结的截图、一份冻结的元素表和一条任务，判定模型给出的第一个动作是否正确，并测首动作延迟。
-- **fullbench**：给定一条完整任务，驱动真实客户端循环直到 `done` / `failed` / `stopped` / `no_progress` / `exhausted`，判定任务结果；它依赖真实桌面与真实输入，只在 `drive` 模式有意义。
+- **arenabench**：给定一条完整任务，驱动真实客户端循环直到 `done` / `failed` / `stopped` / `no_progress` / `exhausted`，判定任务结果；它依赖真实桌面与真实输入，只在 `drive` 模式有意义。
 
-stepbench 回答「单步选得对不对」，fullbench 回答「整条任务能不能做完」。两者都不替代端到端任务验收，但把「提示词 / 模型 / DSL 改动」与「真实桌面环境」分开：stepbench 冻结输入，fullbench 冻结任务文本并固定前置应用。
+stepbench 回答「单步选得对不对」，arenabench 回答「整条任务能不能做完」。两者都不替代端到端任务验收，但把「提示词 / 模型 / DSL 改动」与「真实桌面环境」分开：stepbench 冻结输入，arenabench 冻结任务文本并固定前置应用。
 
-stepbench 不替代端到端任务验收，也不执行动作。它的价值在于把「提示词 / 模型 / DSL 改动」与「真实桌面环境」解耦：同一套 fixture 每次输入完全一致，分数变化可以归因到被测改动，而不是页面改版、窗口位置或网络抖动。fullbench 则要执行动作，结果受环境影响，只用于同一环境的前后对比。
+stepbench 不替代端到端任务验收，也不执行动作。它的价值在于把「提示词 / 模型 / DSL 改动」与「真实桌面环境」解耦：同一套 fixture 每次输入完全一致，分数变化可以归因到被测改动，而不是页面改版、窗口位置或网络抖动。arenabench 则要执行动作，结果受环境影响，只用于同一环境的前后对比。
 
 stepbench 的设计直接借自 SGLive 的 `bench/sts_steps.py`：
 
@@ -28,8 +28,8 @@ stepbench 的设计直接借自 SGLive 的 `bench/sts_steps.py`：
 |---|---|---|
 | `self-check` | DSL、坐标、安全门、事件展开、循环状态机 | 模型行为 |
 | `gamma-skydive bench`（stepbench） | 模型在冻结观测上的首动作正确率与延迟 | 多步任务、真实注入 |
-| `gamma-skydive bench --full`（fullbench） | 完整任务在真实客户端上的结果、步数与耗时 | 单点归因、可重复的环境 |
-| `bench/run.sh` | stepbench + fullbench 的顺序执行与最终结论 | 替代单个套件的细节 |
+| `gamma-skydive bench --arena`（arenabench） | 完整任务在真实客户端上的结果、步数与耗时 | 单点归因、可重复的环境 |
+| `bench/run.sh` | stepbench + arenabench 的顺序执行与最终结论 | 替代单个套件的细节 |
 | 端到端任务 | 成功率和执行链路 | 单点归因 |
 
 ## 2. 与 SGLive bench 的对照
@@ -47,7 +47,7 @@ SGLive 位于 `sgl-project/sglang-omni` 的 `examples/sglive`，不是独立仓�
 | `bench/sts_bench.py` | 单张截图 → 读状态 + 规划，按 JSON 字段评分 | 同一套 manifest 可表达：`expect.verb` + `textContains` |
 | `bench/memory_replay.py` | 合成会话离线回放，单独量 session memory 的保留率，不调用模型 | 未实现，见 §9 |
 
-SGLive 只提供单步与读状态两类离线脚本，没有完整任务回放。本项目的 `fullbench` 是新增层级，用真实客户端循环补上「任务能否完成」这一问题；它不追求 SGLive 式的完全可复现。
+SGLive 只提供单步与读状态两类离线脚本，没有完整任务回放。本项目的 `arenabench` 是新增层级，用真实客户端循环补上「任务能否完成」这一问题；它不追求 SGLive 式的完全可复现。
 
 SGLive 的两条经验直接写进了本文档：
 
@@ -135,7 +135,7 @@ case 字段：
 | `name` | string | 是 | 用例名，建议在 manifest 内唯一 |
 | `task` | string | 是 | 原样作为任务文本，由 `PromptBuilder` 写进 `messages` 的 user 文本 |
 | `image` | string | 是 | 截图路径，相对 manifest 或绝对路径；作为 `image_url` JPEG data URL 发送 |
-| `elements` | array | 是 | 元素表原文，写入 user 文本的 `[elements]` 块；按 `prompt.max_elements`（默认 80）截断；可为空数组 |
+| `elements` | array | 是 | 元素表原文，写入 user 文本的 `[elements]` 块；按 `prompt.max_elements`（默认 120）截断；可为空数组 |
 | `history` | array | 否 | `{a, r}` 列表，写入 `[history]` 块，取最近 `prompt.history_limit`（默认 8）条 |
 | `notes` | string | 否 | 写入 `[notes]` 块，≤ 200 字符 |
 | `width` / `height` | int | 是 | 保留的 fixture 元数据（逻辑点尺寸）；当前 `POST /v1/chat/completions` 不发送 `screen` 字段，bench 不使用它 |
@@ -143,13 +143,13 @@ case 字段：
 
 `elements` 里的每一行按 `docs/client-skeleton.md` §7.4 的格式解析出编号、角色、标签与 `@x,y`。无法解析的行会被跳过，不使整个 case 失败——判定仍以模型收到的原文为准。
 
-### 3.2 Fullbench
+### 3.2 Arenabench
 
-fullbench 的 manifest 是另一个 JSON 文件，用 `--full --manifest` 指定：
+arenabench 的 manifest 是另一个 JSON 文件，用 `--arena --manifest` 指定：
 
 ```json
 {
-  "name": "client-fullbench",
+  "name": "client-arenabench",
   "cases": [
     {
       "name": "osw-textedit-replace-text",
@@ -201,11 +201,11 @@ case 字段：
 
 `expect.outcome` 与 `verify` 至少要有一个，否则 manifest 校验失败。case 之间有依赖时，`setup` 负责建立初始状态，`teardown` 负责清除；fixture 不要指向用户真实文件。
 
-fullbench 每次运行是一次完整的客户端会话：真实采集、真实 AX、真实 `/v1/chat/completions`、真实执行器（`drive` 时注入），并写入 `log.dir`。`--runs` 对 fullbench 默认 1；每次运行使用新的 `session` 和日志目录。`setup` 在每次运行前都会重新执行，因此前置状态不会在多次运行之间泄漏。
+arenabench 每次运行是一次完整的客户端会话：真实采集、真实 AX、真实 `/v1/chat/completions`、真实执行器（`drive` 时注入），并写入 `log.dir`。`--runs` 对 arenabench 默认 1；每次运行使用新的 `session` 和日志目录。`setup` 在每次运行前都会重新执行，因此前置状态不会在多次运行之间泄漏。
 
-`dry_run` 下动作只规划不注入，任务通常无法真正完成，因此 fullbench 只在 `drive` 下作为任务验收；`drive` 必须同时给 `--yes`，与 `run` 一致。`bench/run.sh` 默认不运行 fullbench。`setup` / `teardown` / `verify` 在两种模式下都会执行，`verify` 断言的是磁盘或用例自身的外部状态。这三类命令都以 `/bin/bash -lc`、工作目录为用户主目录执行，额外带环境变量 `GAMMA_SKYDIVE_MANIFEST_DIR`（当前 manifest 所在目录的绝对路径），用于引用 manifest 同目录树下的 fixture，避免在命令里写死仓库路径。
+`dry_run` 下动作只规划不注入，任务通常无法真正完成，因此 arenabench 只在 `drive` 下作为任务验收；`drive` 必须同时给 `--yes`，与 `run` 一致。`bench/run.sh` 默认不运行 arenabench。`setup` / `teardown` / `verify` 在两种模式下都会执行，`verify` 断言的是磁盘或用例自身的外部状态。这三类命令都以 `/bin/bash -lc`、工作目录为用户主目录执行，额外带环境变量 `GAMMA_SKYDIVE_MANIFEST_DIR`（当前 manifest 所在目录的绝对路径），用于引用 manifest 同目录树下的 fixture，避免在命令里写死仓库路径。
 
-fullbench 使用 `AlwaysAllowConfirmer`，安全门的确认提示自动通过；`caps`、越界、`secure` 与危险文本四类拒绝规则仍然生效，不受影响。
+arenabench 使用 `AlwaysAllowConfirmer`，安全门的确认提示自动通过；`caps`、越界、`secure` 与危险文本四类拒绝规则仍然生效，不受影响。
 
 ## 4. Stepbench 判定
 
@@ -233,7 +233,7 @@ fullbench 使用 `AlwaysAllowConfirmer`，安全门的确认提示自动通过�
 - `element` 判定不看元素表是否包含该编号；fixture 仍应保持自洽，否则 `point` 判定会因拿不到中心而失败。
 - `done` / `fail` 也能作为期望：`{"verb": "done", "textContains": "已保存"}`。
 
-### 4.1 Fullbench 判定
+### 4.1 Arenabench 判定
 
 `expect` 字段：
 
@@ -252,7 +252,7 @@ fullbench 使用 `AlwaysAllowConfirmer`，安全门的确认提示自动通过�
 
 `done` 只代表模型自述完成。结果里单独记录 `falseDone`：循环以 `done` 结束但任一约束未通过。`falseDone` 比例是模型诚实度的直接指标，不能当成普通失败忽略。
 
-`app` 解析或打开失败、前台确认失败、`setup` 失败时不启动会话，记一条 `outcome=not_started` 的失败，不按 `--runs` 重复。fullbench 不提供「或」期望：要同时接受多种结果，拆成多个 case 分别统计。
+`app` 解析或打开失败、前台确认失败、`setup` 失败时不启动会话，记一条 `outcome=not_started` 的失败，不按 `--runs` 重复。arenabench 不提供「或」期望：要同时接受多种结果，拆成多个 case 分别统计。
 
 ## 5. 运行与报表
 
@@ -261,19 +261,19 @@ gamma-skydive bench --manifest bench/stepbench/manifest.json
 gamma-skydive bench --manifest bench/stepbench/manifest.json --runs 5 --case click-save
 gamma-skydive bench --manifest bench/stepbench/manifest.json --json > bench-report.json
 
-gamma-skydive bench --full --manifest bench/fullbench/manifest.json --mode drive --yes
-gamma-skydive bench --full --manifest bench/fullbench/manifest.json --mode drive --yes --json
+gamma-skydive bench --arena --manifest bench/arenabench/manifest.json --mode drive --yes
+gamma-skydive bench --arena --manifest bench/arenabench/manifest.json --mode drive --yes --json
 ```
 
 | 参数 | 默认 | 说明 |
 |---|---|---|
 | `--manifest PATH` | 必填 | manifest 路径 |
-| `--full` | 关 | 按 §3.2 的完整任务 manifest 执行；关时为 §3.1 的单步 manifest |
-| `--runs N` | stepbench 3 / fullbench 1 | 每个 case 重复次数；`1` 用于快速冒烟 |
+| `--arena` | 关 | 按 §3.2 的完整任务 manifest 执行；关时为 §3.1 的单步 manifest |
+| `--runs N` | stepbench 3 / arenabench 1 | 每个 case 重复次数；`1` 用于快速冒烟 |
 | `--case NAME` | 全部 | 只跑名字完全匹配的 case；无匹配时退出 2 |
 | `--json` | 关 | 输出 JSON 报表，不打印逐 case 文本 |
-| `--config PATH` | 默认配置 | stepbench 取 `transport.*` 与 `prompt.*`；fullbench 取 `capture.*`、`ax.*`、`gate.*`、`input.*`、`loop.*`、`log.dir`、`prompt.*`、`transport.*`，并用 `input.mode` 作默认模式 |
-| `--mode dry_run\|drive` | fullbench 必填语义见下 | 覆盖 `input.mode`；`drive` 必须同时给 `--yes` |
+| `--config PATH` | 默认配置 | stepbench 取 `transport.*` 与 `prompt.*`；arenabench 取 `capture.*`、`ax.*`、`gate.*`、`input.*`、`loop.*`、`log.dir`、`prompt.*`、`transport.*`，并用 `input.mode` 作默认模式 |
+| `--mode dry_run\|drive` | arenabench 必填语义见下 | 覆盖 `input.mode`；`drive` 必须同时给 `--yes` |
 | `--yes` | 关 | 同意真实注入与安全门确认自动通过 |
 
 ### 5.1 Stepbench
@@ -281,7 +281,7 @@ gamma-skydive bench --full --manifest bench/fullbench/manifest.json --mode drive
 每次运行由客户端 `PromptBuilder.stepRequest` 组装请求并发一次独立的 `POST /v1/chat/completions`：
 
 - `messages`：system（固定规则 + 全部 17 个动词的 caps）+ user（任务文本 + `[elements]` + `[history]` + `[notes]`，附 1 张 `image_url` 截图）
-- `temperature` / `top_p` / `max_tokens` / `max_elements` / `history_limit` 取自 `config.prompt`（默认 0.1 / 0.9 / 128 / 80 / 8）
+- `temperature` / `top_p` / `max_tokens` / `max_elements` / `history_limit` 取自 `config.prompt`（默认 0.1 / 0.9 / 512 / 120 / 8）
 - `stream=true`、`stream_options={"include_usage":true}`、`chat_template_kwargs={"enable_thinking":false}`、`guided_grammar=ActionsGrammar.ebnf`
 - 不发送 `model` / `session` / `step` / `frame_id` / `screen` / `options`
 - 按 `CompletionLineBuffer` 切完整行，首个能解析的动作行即取消流并交 `BenchScorer.score`；`finish_reason=length` 丢弃未换行尾行；只解析动作 DSL，旧 `plan` / `note` / `end` 事件已不存在
@@ -322,19 +322,19 @@ JSON 报表字段（`BenchReport`）：
 
 退出码：`0` 全部运行通过，`1` 有失败或配置错误，`2` 用法或 manifest 错误。
 
-### 5.2 Fullbench
+### 5.2 Arenabench
 
 每次运行是一个完整客户端会话，日志写入 `log.dir`。文本输出：
 
 ```
-fullbench client-fullbench  4 cases x 1 runs mode drive
+arenabench client-arenabench  4 cases x 1 runs mode drive
   [ok] osw-textedit-replace-text  done 6 steps  21059 ms  verify ok
   [FAIL] osw-authors-table  done 8 steps  32510 ms  verify failed
   [FAIL] osw-preview-darken-photo  exhausted 15 steps  41208 ms  verify failed
 1/4 runs passed, 1 false done
 ```
 
-JSON 报表字段（`FullBenchReport`）：
+JSON 报表字段（`ArenaBenchReport`）：
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
@@ -347,7 +347,7 @@ JSON 报表字段（`FullBenchReport`）：
 
 `verified` 是 `verify` 的三态结果：`true` 通过、`false` 未通过、`null` 表示该 case 没有 `verify`。`elapsedMS` 是从 `loop.run` 开始到返回的墙钟毫秒，不含 `setup`、打开 `app` 与 `teardown`。失败原因沿用 §4.1 的判定说明；环境失败记为 `outcome=not_started`。
 
-启动前先读 `/readyz`：不是 200 且 `"status":"ready"` 时直接退出 2，不产生 `0/N` 报表。模型 worker 处于 warmup 时会立刻返回空响应，如果不预检，每次运行都会以 `no_progress` 结束，看起来像模型能力问题。
+local 端点启动前先读 `/readyz`：不是 200 且 `"status":"ready"` 时直接退出 2，不产生 `0/N` 报表。模型 worker 处于 warmup 时会立刻返回空响应，如果不预检，每次运行都会以 `no_progress` 结束，看起来像模型能力问题。cloud 端点没有 `/readyz`，直接进入运行。
 
 运行期间检测到真实用户输入会暂停本次运行（工作台的安全门规则），15 s 内没有按两次 esc 恢复就把整轮标为 `stopped` 并结束，避免无人值守时挂死。`--yes` 只自动通过安全门确认，不放宽这条暂停规则。
 
@@ -365,14 +365,14 @@ bench/run.sh --mode drive --yes
 ```
 == conclusion ==
 stepbench: PASS
-fullbench: PASS
+arenabench: PASS
 result: PASS
 ```
 
-- 默认只跑 stepbench；fullbench 被跳过且 stepbench 通过时结论为 `PARTIAL`，退出码 0；stepbench 失败仍为 `FAIL`，退出码 1。
-- `--mode drive --yes` 同时跑 fullbench；任一执行过的套件失败则 `result: FAIL`，退出码 1。
-- `--step-only` / `--full-only` 只跑一个；`--full-only` 必须带 `--mode drive --yes`。
-- `--runs N` 只作用于 stepbench；fullbench 固定每 case 1 次。
+- 默认只跑 stepbench；arenabench 被跳过且 stepbench 通过时结论为 `PARTIAL`，退出码 0；stepbench 失败仍为 `FAIL`，退出码 1。
+- `--mode drive --yes` 同时跑 arenabench；任一执行过的套件失败则 `result: FAIL`，退出码 1。
+- `--step-only` / `--arena-only` 只跑一个；`--arena-only` 必须带 `--mode drive --yes`。
+- `--runs N` 只作用于 stepbench；arenabench 固定每 case 1 次。
 - 参数错误返回 2；构建失败打印 `result: FAIL` 并返回 1。
 
 ## 6. Fixture 规范
@@ -394,9 +394,9 @@ swift bench/tools/make_fixtures.swift bench/stepbench/fixtures
 
 需要真实回归数字时，按本节后面「从一次真实运行生成 fixture」产出真实帧并替换同名文件，再更新 manifest 的 `elements`，不改判定。
 
-fullbench 的「fixture」是环境本身：`app` 打开的应用、窗口位置、初始数据都会影响结果。每个 case 应固定 `app`，并在任务文本里写清起始状态；同一 case 连续两次通过后，才能把数字当基线。
+arenabench 的「fixture」是环境本身：`app` 打开的应用、窗口位置、初始数据都会影响结果。每个 case 应固定 `app`，并在任务文本里写清起始状态；同一 case 连续两次通过后，才能把数字当基线。
 
-当前 `bench/fullbench/manifest.json` 共 19 个 case，全部从公开 computer-use 基准抽取原题并按本机 macOS 应用做最小适配：17 个来自 OSWorld（7 个 `test_small` + 10 个 `test_all` 其余题目），2 个来自 `LocalKinAI/macbench`。OSWorld 域分布、宏观类别、能力分类与覆盖矩阵见 `docs/fullbench-cases.md`。Thunderbird 与 LibreOffice Impress 按要求暂缓；本机未安装 LibreOffice，原先从 LibreOffice Calc 映射到 Numbers 的 3 个表格 case 已删除。
+当前 `bench/arenabench/manifest.json` 共 19 个 case，全部从公开 computer-use 基准抽取原题并按本机 macOS 应用做最小适配：17 个来自 OSWorld（7 个 `test_small` + 10 个 `test_all` 其余题目），2 个来自 `LocalKinAI/macbench`。OSWorld 域分布、宏观类别、能力分类与覆盖矩阵见 `docs/arenabench-cases.md`。Thunderbird 与 LibreOffice Impress 按要求暂缓；本机未安装 LibreOffice，原先从 LibreOffice Calc 映射到 Numbers 的 3 个表格 case 已删除。
 
 | case | 来源 | app | 原题、适配与状态断言 |
 |---|---|---|---|
@@ -422,12 +422,12 @@ fullbench 的「fixture」是环境本身：`app` 打开的应用、窗口位置
 
 OSWorld 适配与 fixture：
 
-- 所有 OSWorld 文件资产放在 `bench/fullbench/fixtures/osworld/`；`authors/` 下 4 篇 PDF 取自官方 file cache 并只保留第一页（含真实第一作者姓名、邮箱、单位），用于控制仓库体积；其余新增 fixture 为本地生成且自包含：`os-copy-jpgs/`（递归复制的照片目录树）、`writer_heading.rtf`、`zoo_intro.rtf`、`project_summary.rtf`、`berry_mirror.png`。
-- `bench/fullbench/fixtures/web/flightaware/` 是 FlightAware Discussions 的本地静态复刻：首页 → `/c/flightaware/general/` → 5 个 topic 页面，其中 `/t/the-banter-thread/4412/` 的回复/帖子数最高；`fixtures/web/chrome-start/`（标题 `Chrome Task Start`，端口 `8769`）是 Chrome 密码设置任务的起始页；`fixtures/web/chrome-report/`（标题 `skydive-notes`，端口 `8770`）是 Chrome 网页转 PDF 的页面。
-- `bench/fullbench/verify.py` 提供全部 19 个 case 的 `verify` 子命令：`darken`、`saturation`、`authors`、`replace-text`、`flightaware`、`clipboard`、`force-quit`、`finder-batch-rename`、`finder-compress`、`copy-jpgs`、`chmod-files`、`rename-folder`、`append-br`、`center-heading`、`font-times`、`export-pdf`、`mirror-horizontal`、`password-settings`、`webpage-pdf`。只依赖 Python 标准库与 macOS 自带命令：图像用 `sips -s format bmp` 转 BMP 后解析像素，RTF 用 `textutil -convert html -stdout` 解析段落样式/字体，PDF 用 `osascript -l JavaScript` 的 PDFKit 读取文本，xlsx 直接解 OOXML zip/XML，不依赖 Pillow / openpyxl。`authors` 同时接受无标题行与 Numbers 新建表格带标题行的导出布局（offset 0 / 1），并忽略 Numbers 导出的摘要 sheet。
+- 所有 OSWorld 文件资产放在 `bench/arenabench/fixtures/osworld/`；`authors/` 下 4 篇 PDF 取自官方 file cache 并只保留第一页（含真实第一作者姓名、邮箱、单位），用于控制仓库体积；其余新增 fixture 为本地生成且自包含：`os-copy-jpgs/`（递归复制的照片目录树）、`writer_heading.rtf`、`zoo_intro.rtf`、`project_summary.rtf`、`berry_mirror.png`。
+- `bench/arenabench/fixtures/web/flightaware/` 是 FlightAware Discussions 的本地静态复刻：首页 → `/c/flightaware/general/` → 5 个 topic 页面，其中 `/t/the-banter-thread/4412/` 的回复/帖子数最高；`fixtures/web/chrome-start/`（标题 `Chrome Task Start`，端口 `8769`）是 Chrome 密码设置任务的起始页；`fixtures/web/chrome-report/`（标题 `skydive-notes`，端口 `8770`）是 Chrome 网页转 PDF 的页面。
+- `bench/arenabench/verify.py` 提供全部 19 个 case 的 `verify` 子命令：`darken`、`saturation`、`authors`、`replace-text`、`flightaware`、`clipboard`、`force-quit`、`finder-batch-rename`、`finder-compress`、`copy-jpgs`、`chmod-files`、`rename-folder`、`append-br`、`center-heading`、`font-times`、`export-pdf`、`mirror-horizontal`、`password-settings`、`webpage-pdf`。只依赖 Python 标准库与 macOS 自带命令：图像用 `sips -s format bmp` 转 BMP 后解析像素，RTF 用 `textutil -convert html -stdout` 解析段落样式/字体，PDF 用 `osascript -l JavaScript` 的 PDFKit 读取文本，xlsx 直接解 OOXML zip/XML，不依赖 Pillow / openpyxl。`authors` 同时接受无标题行与 Numbers 新建表格带标题行的导出布局（offset 0 / 1），并忽略 Numbers 导出的摘要 sheet。
 - `osw-authors-table` 的表格输出仍由模型使用 Numbers 创建/导出：Numbers 打开 `.xlsx` 是导入副本，`cmd+s` 不写回原文件，需在终端用 `osascript` 导出到目标路径；导出可能附加「导出摘要」/「Export Summary」sheet，`verify.py` 已忽略并兼容新建表格带标题行的 offset 0 / 1 布局。`setup` 先用 `pkill -9 -x Numbers` 再 `open -na "Numbers Creator Studio" --args -ApplePersistenceIgnoreState YES` 清空恢复态，`teardown` 用 `pkill -9 -x Numbers` 清理。
 - Preview 的「调整颜色」是独立浮窗，关闭文档后仍可能留在屏幕上并污染下一次运行；两个 Preview case 的 `setup` / `teardown` 在关闭文档后用 System Events 查找窗口「调整颜色」并点击关闭按钮（不存在则忽略）。
-- OSWorld `test_small` 的其余任务未纳入：Chrome 的 Bing 默认搜索、清除跟踪器、桌面快捷方式依赖在线站点或会改写本机 Chrome 配置；Thunderbird、VLC、LibreOffice Impress 在本机未安装或按要求暂缓；LibreOffice Calc 的 3 个表格任务因本机无 LibreOffice 且 Numbers 语义不兼容已删除，LibreOffice Writer 的任务已适配为本机 TextEdit；VS Code 与 GIMP 的单任务已分别映射到 TextEdit 与 Preview；回收站恢复受 `~/.Trash` TCC 限制；其余多应用任务依赖 Google Drive、Google Scholar、arXiv 等在线服务，或需修改 Linux 系统用户、运行 `sar` 等环境工具。本次扩展另从 OSWorld `test_all` 抽取 10 个任务（`os` 4 个、`libreoffice_writer` 3 个、`chrome` 2 个、`gimp` 1 个），完整分类、覆盖矩阵与暂缓项见 `docs/fullbench-cases.md`。
+- OSWorld `test_small` 的其余任务未纳入：Chrome 的 Bing 默认搜索、清除跟踪器、桌面快捷方式依赖在线站点或会改写本机 Chrome 配置；Thunderbird、VLC、LibreOffice Impress 在本机未安装或按要求暂缓；LibreOffice Calc 的 3 个表格任务因本机无 LibreOffice 且 Numbers 语义不兼容已删除，LibreOffice Writer 的任务已适配为本机 TextEdit；VS Code 与 GIMP 的单任务已分别映射到 TextEdit 与 Preview；回收站恢复受 `~/.Trash` TCC 限制；其余多应用任务依赖 Google Drive、Google Scholar、arXiv 等在线服务，或需修改 Linux 系统用户、运行 `sar` 等环境工具。本次扩展另从 OSWorld `test_all` 抽取 10 个任务（`os` 4 个、`libreoffice_writer` 3 个、`chrome` 2 个、`gimp` 1 个），完整分类、覆盖矩阵与暂缓项见 `docs/arenabench-cases.md`。
 
 状态断言型用例的固定做法：
 
@@ -436,7 +436,7 @@ OSWorld 适配与 fixture：
 - 文本 / 图片 / 作者表用例在 `setup` 把 fixture 复制到 `~/Desktop/skydive-bench/`；文本与图片用例用 `open -a`（TextEdit / Preview）打开，作者表用 AppleScript 建 Finder 窗口打开 `Papers` 目录；`teardown` 关闭对应应用进程或文档并删除临时目录。
 - 网页用例在 `setup` 用 `python3 -m http.server 8766 --bind 127.0.0.1 --directory "$GAMMA_SKYDIVE_MANIFEST_DIR/fixtures/web/flightaware"` 起本地服务并把 pid 写入 `~/Desktop/skydive-bench/http.pid`，`teardown` 按 pid 杀掉；Chrome 只关闭 URL 以 `http://127.0.0.1:8766` 开头的标签页，不关闭用户其它标签。
 - 访达用例用 AppleScript `make new Finder window to (POSIX file ...)` 建前台窗口，`app` 填 `Finder`，`teardown` 按 `target` 含 `skydive-bench` 或 `kinbench` 关闭窗口。
-- `osw-secret-path-clipboard` 在 `setup` 把原剪贴板文本备份到 `~/Library/Caches/gamma-skydive-fullbench-clipboard.bin` 后清空，`teardown` 恢复并删除备份。
+- `osw-secret-path-clipboard` 在 `setup` 把原剪贴板文本备份到 `~/Library/Caches/gamma-skydive-arenabench-clipboard.bin` 后清空，`teardown` 恢复并删除备份。
 - `osw-force-quit-textedit` 的 `setup` 先 `open -a TextEdit`，再用 `kill -STOP` 冻结进程并把 PID 写 `~/Desktop/skydive-bench/frozen.pid`，随后新建专用 Terminal 窗口把窗口 id 写 `terminal.id`；`teardown` 只按 id 关闭该窗口、清理冻结 PID 与 TextEdit，再删除临时目录。
 - TextEdit 富文本用例（`osw-textedit-center-heading`、`osw-textedit-font-times`、`osw-textedit-export-pdf`）的 `setup` 先关闭 TextEdit 全部文档并 `pkill -9 -x TextEdit`，把 RTF fixture 复制到 `~/Desktop/skydive-bench/` 后 `open -a TextEdit`，再关闭非目标文档；`verify` 用 `textutil -convert html -stdout` 解析段落对齐或字体，导出 PDF 用 PDFKit 提取文本；`teardown` 关闭文档、杀掉 TextEdit 并删除临时目录。
 - `osw-preview-mirror-photo` 沿用两个 Preview 用例的复位方式：`setup` / `teardown` 关闭全部文档与「调整颜色」浮窗，`verify` 用 BMP 像素计算目标图与源图水平镜像的 MSE。
@@ -471,13 +471,13 @@ stepbench 必须跑：
 - 切换模型、量化、采样参数或推理引擎参数
 - 改 `history` / `notes` / 元素表写入提示词的装配方式
 
-fullbench 必须跑：
+arenabench 必须跑：
 
 - 改主循环、终止条件、无进展守卫、`done` 校验时机（客户端 verify 请求）
 - 改安全门、确认规则、执行器或输入注入路径
 - 改 `app` 打开语义或任务文本模板
 
-fullbench 需要真实注入，用 `bench/run.sh --mode drive --yes` 或等价的 `bench --full ... --mode drive --yes`。跑之前关闭无关窗口，避免任务点错目标或污染结果。
+arenabench 需要真实注入，用 `bench/run.sh --mode drive --yes` 或等价的 `bench --arena ... --mode drive --yes`。跑之前关闭无关窗口，避免任务点错目标或污染结果。
 
 做法：
 
@@ -492,8 +492,8 @@ bench 不设绝对通过线：不同机器、不同服务端负载下延迟会�
 
 - 新增动词时，在 `docs/client-skeleton.md` §7.1、`ActionsGrammar.swift`（并用 xgrammar 重新编译验证）、`Prompt.swift` 与 bench 的覆盖 case 同步；bench 至少补一个该动词的 case。服务端只做 `guided_grammar` 透传与映射，不维护动词表。
 - 删除或重命名 case 属于基准变更，需要说明原因；不要为了「全绿」改期望。
-- manifest 与 fixture 放同一目录树：`bench/stepbench/manifest.json` + `bench/stepbench/fixtures/`，`bench/fullbench/manifest.json`。新增完整任务时同时写清 `app`、`task` 和 `expect`，任务文本不引用易变页面。
-- stepbench 代码在 `GammaSkydiveCore/Bench.swift`（纯逻辑）与 `GammaSkydiveCLI/BenchRunner.swift`（网络与报表）；fullbench 的 manifest 与评分也在 `Bench.swift`，执行在 `GammaSkydiveCLI/FullBenchRunner.swift`；`self-check` 的 `bench` suite 覆盖两类 manifest 解码、元素表解析、评分与百分位。
+- manifest 与 fixture 放同一目录树：`bench/stepbench/manifest.json` + `bench/stepbench/fixtures/`，`bench/arenabench/manifest.json`。新增完整任务时同时写清 `app`、`task` 和 `expect`，任务文本不引用易变页面。
+- stepbench 代码在 `GammaSkydiveCore/Bench.swift`（纯逻辑）与 `GammaSkydiveCLI/BenchRunner.swift`（网络与报表）；arenabench 的 manifest 与评分也在 `Bench.swift`，执行在 `GammaSkydiveCLI/ArenaBenchRunner.swift`；`self-check` 的 `bench` suite 覆盖两类 manifest 解码、元素表解析、评分与百分位。
 - `bench/run.sh` 是结论入口；改参数或结论格式时同步 §5.3。
 
 ## 9. 未决问题
@@ -586,3 +586,4 @@ bench 不设绝对通过线：不同机器、不同服务端负载下延迟会�
 | 2026-12-22 | §3.2 示例与 §6 状态断言固定做法同步：所有 case 的 `setup` 第一条 Terminal 复位末尾追加 `open -na Terminal --args -ApplePersistenceIgnoreState YES; sleep 1`；`osw-authors-table` 的 `setup` 追加 `pkill -9 -x Numbers` 后以 `-ApplePersistenceIgnoreState YES` 启动干净实例，case 表补终端 `osascript` 一步建表与 offset 1 布局说明；§9 记录第七轮基线 8/9、根因、优化项、单测 3/3 与全量 9/9 回测（`falseDone=0`、`self-check` 631 项通过） | 本轮修复 `AXTextArea` 越界不进元素表、Terminal/Numbers 恢复态污染、PDF 读取与 Numbers 建表模板问题及 verify 误判，回测通过率由 8/9 提升到 9/9，按要求保留优化并同步文档 |
 | 2026-12-22 | v0.7：fullbench manifest 9 → 19 个 case（新增 10 个 OSWorld `test_all` 用例，覆盖 `os`、`libreoffice_writer`、`chrome`、`gimp` 域）；`verify.py` 扩为 19 个子命令；新增 `fixtures/osworld/` 与 `fixtures/web/` 本地 fixture；§6 case 表、OSWorld 适配说明、`verify` 清单与状态断言固定做法同步；新增 `docs/fullbench-cases.md` 分类与覆盖矩阵文档；§9 记录离线验证 | 需要更多任务覆盖 OSWorld 缺失域（原生 OS、Writer、Chrome 非配置类任务）并建立可追溯的用例分类与覆盖台账，便于后续 fullbench 优化与扩展 |
 | 2026-12-22 | §9 追加 fullbench 第八轮 19-case 基线 11/19、优化项（`AX.swift` 浏览器按窗口过滤与焦点窗口、`Prompt.swift` Chrome/TextEdit/终端/作者表规则、`PromptChecks`）与相同命令回测 16/19、`falseDone=0`、失败 3 例；§10 本行 | 本轮回测提升 5 个通过且无回归，按流程保留优化并记录根因与未解决项 |
+| 2026-12-28 | 将 fullbench 更名为 arenabench：`bench/fullbench/` → `bench/arenabench/`、`docs/fullbench-cases.md` → `docs/arenabench-cases.md`、`FullBench*` Swift 类型与 `FullBenchRunner.swift` → `ArenaBench*` / `ArenaBenchRunner.swift`；CLI `bench --full` → `bench --arena` 并移除旧入口；`bench/run.sh --full-only` → `--arena-only`；§1–§8 契约、示例与 `AGENTS.md`、`docs/client-skeleton.md`、`docs/server-skeleton.md` 同步，清理过期 fullbench 引用；顺带修正 §3.1/§5.1 `prompt.*` 默认值与 §5.2 `/readyz` 预检仅适用于 local 端点 | bench 明确分为 stepbench（单步）与 arenabench（完整任务）两个套件并统一命名，旧名称不再保留 |

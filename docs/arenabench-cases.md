@@ -1,13 +1,13 @@
-# Fullbench 用例分类
+# Arenabench 用例分类
 
-- 状态：v0.1
-- 最后更新：2026-12-22
-- 范围：`bench/fullbench/manifest.json` 中完整任务用例的来源、OSWorld 域映射、能力分类、覆盖矩阵与新增用例规范
-- 权威性：本文档是**fullbench 用例分类与来源映射**的权威来源；manifest 字段、判定规则与运行方式见 `docs/bench.md` §3.2、§4.1、§5.2 与 §6。
+- 状态：v0.2
+- 最后更新：2026-12-28
+- 范围：`bench/arenabench/manifest.json` 中完整任务用例的来源、OSWorld 域映射、能力分类、覆盖矩阵与新增用例规范
+- 权威性：本文档是**arenabench 用例分类与来源映射**的权威来源；manifest 字段、判定规则与运行方式见 `docs/bench.md` §3.2、§4.1、§5.2 与 §6。
 
 ## 1. 分类口径
 
-fullbench 以公开 computer-use 基准的原题为来源，再按本机 macOS 可用应用做最小适配。分类同时记录四个维度：
+arenabench 以公开 computer-use 基准的原题为来源，再按本机 macOS 可用应用做最小适配。分类同时记录四个维度：
 
 | 维度 | 取值 | 说明 |
 |---|---|---|
@@ -37,9 +37,9 @@ OSWorld `test_all`（368 题）的官方域分布：
 
 ## 2. OSWorld 域覆盖矩阵
 
-当前 fullbench 共 **19 个 case**：17 个来自 OSWorld（7 个 `test_small` + 10 个 `test_all` 中不属于 `test_small` 的题目），2 个来自 `LocalKinAI/macbench`。
+当前 arenabench 共 **19 个 case**：17 个来自 OSWorld（7 个 `test_small` + 10 个 `test_all` 中不属于 `test_small` 的题目），2 个来自 `LocalKinAI/macbench`。
 
-| OSWorld 域 | test_all | test_small | fullbench 覆盖 | 本机应用与说明 |
+| OSWorld 域 | test_all | test_small | arenabench 覆盖 | 本机应用与说明 |
 |---|---:|---:|---:|---|
 | `chrome` | 45 | 4 | 3 | 本机 Google Chrome：`flightaware` 用本地静态站；`password-settings` 与 `webpage-to-pdf` 来自 `test_all` |
 | `gimp` | 26 | 2 | 3 | 映射 Preview：变暗、加饱和度（来自 `test_small`）与水平镜像（来自 `test_all`） |
@@ -57,7 +57,7 @@ OSWorld `test_all`（368 题）的官方域分布：
 
 ## 3. 全部用例分类总表
 
-`verify` 列是 `bench/fullbench/verify.py` 的子命令；`maxSteps` 与 manifest 一致。
+`verify` 列是 `bench/arenabench/verify.py` 的子命令；`maxSteps` 与 manifest 一致。
 
 | case | 来源 | 宏观类别 | 本机应用 | 能力分类 | verify | maxSteps |
 |---|---|---|---|---|---|---:|
@@ -97,11 +97,11 @@ OSWorld `test_all`（368 题）的官方域分布：
 ## 5. 新增用例规范
 
 1. **来源可追溯**：新 case 以 `osw-`（OSWorld）或 `macbench-` 开头，在 `docs/bench.md` §6 case 表与本文件 §3 记录原题 ID、来源集合、原始 instruction 与适配差异。任务语义不因本机应用或验收脚本而放宽。
-2. **fixture 自包含**：所有文件放在 `bench/fullbench/fixtures/osworld/` 或 `bench/fullbench/fixtures/web/`，不依赖在线服务。网页任务用本地静态站与 `python3 -m http.server`；图片、RTF、xlsx 等小 fixture 进仓库；论文 PDF 只保留需要的页面以控制体积。
+2. **fixture 自包含**：所有文件放在 `bench/arenabench/fixtures/osworld/` 或 `bench/arenabench/fixtures/web/`，不依赖在线服务。网页任务用本地静态站与 `python3 -m http.server`；图片、RTF、xlsx 等小 fixture 进仓库；论文 PDF 只保留需要的页面以控制体积。
 3. **状态断言**：`verify` 只读磁盘、应用或系统状态，不解析模型自述；统一用 `python3 "$GAMMA_SKYDIVE_MANIFEST_DIR/verify.py" <子命令>`。`verify.py` 只依赖 Python 标准库与 macOS 自带命令：图像用 `sips -s format bmp` 转 BMP 后解析像素，RTF 用 `textutil -convert html -stdout` 解析段落对齐/字体，PDF 用 `osascript -l JavaScript` 的 PDFKit 读取文本，xlsx 直接解 OOXML zip/XML。新增子命令必须至少验证一个正例和一个反例。
 4. **环境复位**：`setup` 第一行执行统一的 Terminal 复位命令；临时目录用 `~/Desktop/skydive-bench`（macbench 用 `~/Desktop/kinbench`），`teardown` 删除。TextEdit 用例先关闭所有文档并杀进程；Preview 用例关闭全部文档并关闭遗留的「调整颜色」浮窗；Finder 用例建前台窗口并在 `teardown` 按 `target` 关闭；Chrome 用例新建专用窗口并把 window id 写入 `chrome.id`，`teardown` 按 id 关窗并兜底关闭本地端口标签，不关闭用户标签，也不改写 Chrome 配置。
 5. **浏览器边界**：需要修改 Chrome 自身偏好（默认字号、深色模式、Safe Browsing、Do Not Track、默认搜索引擎、书签栏）的 OSWorld 任务暂不纳入，因为会改写用户真实 Chrome profile；需要时应先引入隔离 profile 再添加。
-6. **文档同步**：新增 case 时同步更新 `bench/fullbench/manifest.json`、`bench/fullbench/verify.py`、本文件 §2/§3/§7 与 `docs/bench.md` §6、§9、§10；仓库结构或文档规则变化时同步 `AGENTS.md`。
+6. **文档同步**：新增 case 时同步更新 `bench/arenabench/manifest.json`、`bench/arenabench/verify.py`、本文件 §2/§3/§7 与 `docs/bench.md` §6、§9、§10；仓库结构或文档规则变化时同步 `AGENTS.md`。
 
 ## 6. 暂缓与未覆盖
 
@@ -109,7 +109,7 @@ OSWorld `test_all`（368 题）的官方域分布：
 - **应用映射**：OSWorld 的 GIMP 任务映射到 Preview，VS Code 与 LibreOffice Writer 任务映射到 TextEdit；`osw-authors-table` 的表格部分由 Numbers 完成，`osw-chrome-*` 使用本机 Google Chrome。
 - **未纳入的 OSWorld 题型**：
   - 系统设置类（音量、蓝牙、时区、勿扰、电池百分比、自动锁屏等）会修改真实 macOS 系统状态，暂不纳入。
-  - 依赖在线站点、账号或 Google Drive 的任务未纳入；只有已做本地静态复刻的任务（如 FlightAware Discussions、Chrome 起始页与报告页）进入 fullbench。
+  - 依赖在线站点、账号或 Google Drive 的任务未纳入；只有已做本地静态复刻的任务（如 FlightAware Discussions、Chrome 起始页与报告页）进入 arenabench。
   - Chrome 偏好设置类任务（字号、深色模式、Safe Browsing、Do Not Track、默认搜索引擎、书签栏）因会改写真实用户 profile，暂不纳入。
 - **其他**：`os` 域的 4 个 case 覆盖文件复制、权限、重命名、文本处理；系统级任务（终端尺寸、SSH 用户、Spotify 安装、时区等）尚未覆盖。
 
@@ -117,4 +117,5 @@ OSWorld `test_all`（368 题）的官方域分布：
 
 | 日期 | 变更 | 原因 |
 |---|---|---|
-| 2026-12-22 | 创建 fullbench 用例分类文档；记录 OSWorld 10 域分布与官方宏观类别、19 个 case 的分类总表（17 OSWorld + 2 macbench）、覆盖矩阵、能力分类与新增用例规范 | fullbench 扩展到 19 个 case 后需要统一的分类与来源台账，便于后续继续补充任务和对比 OSWorld 覆盖缺口 |
+| 2026-12-22 | 创建 arenabench 用例分类文档；记录 OSWorld 10 域分布与官方宏观类别、19 个 case 的分类总表（17 OSWorld + 2 macbench）、覆盖矩阵、能力分类与新增用例规范 | arenabench 扩展到 19 个 case 后需要统一的分类与来源台账，便于后续继续补充任务和对比 OSWorld 覆盖缺口 |
+| 2026-12-28 | 文档更名为 `docs/arenabench-cases.md`、manifest 与 verify 迁至 `bench/arenabench/`，正文统一使用 arenabench 术语 | 完整任务套件统一命名为 arenabench，与 stepbench 并列 |

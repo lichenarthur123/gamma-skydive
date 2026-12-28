@@ -44,7 +44,7 @@ enum Command {
              [--mode dry_run|drive] [--yes] [--config PATH]
       bench --manifest PATH      score the first action on frozen screenshots
              [--runs N] [--case NAME] [--json] [--config PATH]
-      bench --full --manifest PATH
+      bench --arena --manifest PATH
                                  run whole tasks through the client loop
              [--mode dry_run|drive] [--yes] [--runs N] [--case NAME]
              [--json] [--config PATH]
@@ -260,15 +260,20 @@ enum Command {
     }
 
     static func bench(_ flags: Flags) async -> Int32 {
+        let allowed: Set<String> = ["manifest", "arena", "runs", "case", "json", "config", "mode", "yes"]
+        if let unknown = flags.keys.first(where: { !allowed.contains($0) }) {
+            err("unknown option: --\(unknown)")
+            return 2
+        }
         guard let manifest = flags.value("manifest"), !manifest.isEmpty else {
             err("missing --manifest")
             return 2
         }
-        let full = flags.has("full")
-        let defaultRuns = full ? "1" : "3"
+        let arena = flags.has("arena")
+        let defaultRuns = arena ? "1" : "3"
         let runs = max(1, Int(flags.value("runs") ?? defaultRuns) ?? Int(defaultRuns)!)
-        if full {
-            return await FullBenchRunner.execute(
+        if arena {
+            return await ArenaBenchRunner.execute(
                 manifest: manifest, runs: runs, only: flags.value("case"),
                 configPath: flags.value("config"), json: flags.has("json"),
                 mode: flags.value("mode"), yes: flags.has("yes"))
@@ -371,6 +376,7 @@ struct Flags {
         }
     }
 
+    var keys: [String] { Array(values.keys) + Array(flags) }
     func value(_ key: String) -> String? { values[key] }
     func has(_ key: String) -> Bool { flags.contains(key) }
 }

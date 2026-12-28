@@ -230,16 +230,16 @@ public enum BenchTable {
 /// Full-task benchmark manifest. A case runs the whole client loop against the
 /// live desktop and is judged on the loop outcome, not on a single action.
 /// Contract: `docs/bench.md` §3.2.
-public struct FullBenchManifest: Codable, Sendable {
+public struct ArenaBenchManifest: Codable, Sendable {
     public var name: String
-    public var cases: [FullBenchCase]
+    public var cases: [ArenaBenchCase]
 
-    public init(name: String, cases: [FullBenchCase]) {
+    public init(name: String, cases: [ArenaBenchCase]) {
         self.name = name
         self.cases = cases
     }
 
-    public static func load(path: String) throws -> FullBenchManifest {
+    public static func load(path: String) throws -> ArenaBenchManifest {
         let url = URL(fileURLWithPath: path.expandingTilde)
         let data: Data
         do {
@@ -247,9 +247,9 @@ public struct FullBenchManifest: Codable, Sendable {
         } catch {
             throw BenchError.unreadable(path)
         }
-        let manifest: FullBenchManifest
+        let manifest: ArenaBenchManifest
         do {
-            manifest = try JSONDecoder().decode(FullBenchManifest.self, from: data)
+            manifest = try JSONDecoder().decode(ArenaBenchManifest.self, from: data)
         } catch {
             throw BenchError.invalidManifest("\(error)")
         }
@@ -257,7 +257,7 @@ public struct FullBenchManifest: Codable, Sendable {
         return manifest
     }
 
-    public static func validate(_ manifest: FullBenchManifest) throws {
+    public static func validate(_ manifest: ArenaBenchManifest) throws {
         guard !manifest.cases.isEmpty else {
             throw BenchError.invalidManifest("manifest has no cases")
         }
@@ -269,7 +269,7 @@ public struct FullBenchManifest: Codable, Sendable {
             if let n = c.maxSteps, !(1...500).contains(n) {
                 throw BenchError.invalidManifest("case \(c.name): maxSteps must be 1-500")
             }
-            if let outcome = c.expect.outcome, !FullBenchScorer.outcomes.contains(outcome) {
+            if let outcome = c.expect.outcome, !ArenaBenchScorer.outcomes.contains(outcome) {
                 throw BenchError.invalidManifest("case \(c.name): unknown outcome \(outcome)")
             }
             if c.expect.outcome == nil, c.verify == nil {
@@ -296,7 +296,7 @@ public struct FullBenchManifest: Codable, Sendable {
     }
 }
 
-public struct FullBenchCase: Codable, Sendable {
+public struct ArenaBenchCase: Codable, Sendable {
     public var name: String
     public var task: String
     /// App or folder opened before the task runs; resolved by `OpenTarget`.
@@ -308,13 +308,13 @@ public struct FullBenchCase: Codable, Sendable {
     /// Shell commands run after every run, even after a failure.
     public var teardown: [String]?
     /// State check run after the loop; a non-zero exit fails the run.
-    public var verify: FullBenchVerify?
-    public var expect: FullBenchExpectation
+    public var verify: ArenaBenchVerify?
+    public var expect: ArenaBenchExpectation
 
     public init(name: String, task: String, app: String? = nil, maxSteps: Int? = nil,
                 setup: [String]? = nil, teardown: [String]? = nil,
-                verify: FullBenchVerify? = nil,
-                expect: FullBenchExpectation = FullBenchExpectation())
+                verify: ArenaBenchVerify? = nil,
+                expect: ArenaBenchExpectation = ArenaBenchExpectation())
     {
         self.name = name
         self.task = task
@@ -328,7 +328,7 @@ public struct FullBenchCase: Codable, Sendable {
 }
 
 /// Shell command whose exit status is the state check. `timeoutMs` defaults to 10 s.
-public struct FullBenchVerify: Codable, Equatable, Sendable {
+public struct ArenaBenchVerify: Codable, Equatable, Sendable {
     public var command: String
     public var timeoutMs: Int?
 
@@ -341,7 +341,7 @@ public struct FullBenchVerify: Codable, Equatable, Sendable {
 /// What a full-task run must satisfy. Both fields are optional; at least one of
 /// `outcome` or the case's `verify` is required. `reasonContains` checks the loop
 /// reason, which for `done` is the model's own summary.
-public struct FullBenchExpectation: Codable, Equatable, Sendable {
+public struct ArenaBenchExpectation: Codable, Equatable, Sendable {
     public var outcome: String?
     public var reasonContains: String?
 
@@ -351,13 +351,13 @@ public struct FullBenchExpectation: Codable, Equatable, Sendable {
     }
 }
 
-public enum FullBenchScorer {
+public enum ArenaBenchScorer {
     public static let outcomes = ["done", "failed", "stopped", "no_progress", "exhausted"]
 
     /// Every stated constraint must hold. `verified` is the case `verify` result,
     /// nil when the case has none.
     public static func score(outcome: String, reason: String,
-                             expectation: FullBenchExpectation,
+                             expectation: ArenaBenchExpectation,
                              verified: Bool? = nil) -> BenchScore
     {
         var failures: [String] = []
@@ -379,7 +379,7 @@ public enum FullBenchScorer {
     }
 }
 
-public struct FullBenchRunResult: Codable, Equatable, Sendable {
+public struct ArenaBenchRunResult: Codable, Equatable, Sendable {
     public var scenario: String
     public var run: Int
     public var pass: Bool
@@ -413,7 +413,7 @@ public struct FullBenchRunResult: Codable, Equatable, Sendable {
     }
 }
 
-public struct FullBenchReport: Codable, Equatable, Sendable {
+public struct ArenaBenchReport: Codable, Equatable, Sendable {
     public var manifest: String
     public var mode: String
     public var runs: Int
@@ -421,10 +421,10 @@ public struct FullBenchReport: Codable, Equatable, Sendable {
     public var total: Int
     /// Runs where the loop said `done` but the constraints failed.
     public var falseDone: Int
-    public var results: [FullBenchRunResult]
+    public var results: [ArenaBenchRunResult]
 
     public init(manifest: String, mode: String, runs: Int, passed: Int, total: Int,
-                falseDone: Int = 0, results: [FullBenchRunResult])
+                falseDone: Int = 0, results: [ArenaBenchRunResult])
     {
         self.manifest = manifest
         self.mode = mode

@@ -4,10 +4,10 @@ import GammaSkydiveCore
 import GammaSkydivePlatform
 import GammaSkydiveTransport
 
-/// Runs `gamma-skydive bench --full`: each case drives the whole client loop
+/// Runs `gamma-skydive bench --arena`: each case drives the whole client loop
 /// against the live desktop, then a shell `verify` command checks the resulting
 /// state. Contract: `docs/bench.md` §3.2 and §4.1.
-enum FullBenchRunner {
+enum ArenaBenchRunner {
     private static var manifestDirectory = ""
 
     private final class CurrentRun {
@@ -26,9 +26,9 @@ enum FullBenchRunner {
                         configPath: String?, json: Bool, mode modeName: String?,
                         yes: Bool) async -> Int32
     {
-        let manifest: FullBenchManifest
+        let manifest: ArenaBenchManifest
         do {
-            manifest = try FullBenchManifest.load(path: path)
+            manifest = try ArenaBenchManifest.load(path: path)
         } catch {
             Command.err("\(error)")
             return 2
@@ -153,9 +153,9 @@ enum FullBenchRunner {
         }
 
         let count = max(1, runs)
-        var results: [FullBenchRunResult] = []
+        var results: [ArenaBenchRunResult] = []
         if !json {
-            print("fullbench \(manifest.name)  \(cases.count) cases x \(count) runs mode \(mode)")
+            print("arenabench \(manifest.name)  \(cases.count) cases x \(count) runs mode \(mode)")
         }
 
         for benchCase in cases {
@@ -170,7 +170,7 @@ enum FullBenchRunner {
 
                 if let failure = runCommands(benchCase.setup, timeoutMs: 15_000) {
                     _ = runCommands(benchCase.teardown, timeoutMs: 15_000)
-                    let result = FullBenchRunResult(
+                    let result = ArenaBenchRunResult(
                         scenario: benchCase.name, run: run, pass: false, outcome: "not_started",
                         steps: 0, reason: "setup failed: \(failure)", elapsedMS: 0)
                     results.append(result)
@@ -181,7 +181,7 @@ enum FullBenchRunner {
                 if let app = benchCase.app, !app.isEmpty {
                     guard let target = OpenTarget.resolve(app) else {
                         _ = runCommands(benchCase.teardown, timeoutMs: 15_000)
-                        let result = FullBenchRunResult(
+                        let result = ArenaBenchRunResult(
                             scenario: benchCase.name, run: run, pass: false, outcome: "not_started",
                             steps: 0, reason: "cannot resolve app: \(app)", elapsedMS: 0)
                         results.append(result)
@@ -191,7 +191,7 @@ enum FullBenchRunner {
                     if !opened {
                         if let failure = AppLauncher.open(target, activate: true) {
                             _ = runCommands(benchCase.teardown, timeoutMs: 15_000)
-                            let result = FullBenchRunResult(
+                            let result = ArenaBenchRunResult(
                                 scenario: benchCase.name, run: run, pass: false, outcome: "not_started",
                                 steps: 0, reason: "cannot open \(app): \(failure)",
                                 elapsedMS: 0)
@@ -207,7 +207,7 @@ enum FullBenchRunner {
                     }
                     if !(await waitFrontmost(target, timeout: 8.0)) {
                         _ = runCommands(benchCase.teardown, timeoutMs: 15_000)
-                        let result = FullBenchRunResult(
+                        let result = ArenaBenchRunResult(
                             scenario: benchCase.name, run: run, pass: false, outcome: "not_started",
                             steps: 0, reason: "\(app) did not become frontmost", elapsedMS: 0)
                         results.append(result)
@@ -255,7 +255,7 @@ enum FullBenchRunner {
                     runShell($0.command, timeoutMs: $0.timeoutMs ?? 10_000)
                 }
                 let verified = verifyRun.map { !$0.timedOut && $0.code == 0 }
-                var score = FullBenchScorer.score(
+                var score = ArenaBenchScorer.score(
                     outcome: taskResult.outcome.rawValue, reason: taskResult.reason,
                     expectation: benchCase.expect, verified: verified)
                 if let verifyRun, verified == false {
@@ -267,7 +267,7 @@ enum FullBenchRunner {
                 }
                 let falseDone = taskResult.outcome == .done && !score.pass
 
-                let result = FullBenchRunResult(
+                let result = ArenaBenchRunResult(
                     scenario: benchCase.name, run: run, pass: score.pass,
                     outcome: taskResult.outcome.rawValue, steps: taskResult.steps,
                     reason: score.pass ? taskResult.reason : "\(score.reason) — \(taskResult.reason)",
@@ -290,7 +290,7 @@ enum FullBenchRunner {
             Command.err("bench stopped by user")
             return 1
         }
-        let report = FullBenchReport(
+        let report = ArenaBenchReport(
             manifest: manifest.name,
             mode: mode,
             runs: count,

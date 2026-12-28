@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""State assertions for the public-benchmark-derived fullbench cases.
+"""State assertions for the public-benchmark-derived arenabench cases.
 
 Only the Python standard library is used; images are decoded through macOS
 `sips` and xlsx files are read directly from their OOXML zip containers.
@@ -613,7 +613,7 @@ def check_finder_compress():
 
 
 # --------------------------------------------------------------------------
-# Filesystem, rich-text, PDF and Chrome checks for the expanded fullbench
+# Filesystem, rich-text, PDF and Chrome checks for the expanded arenabench
 # --------------------------------------------------------------------------
 
 def check_copy_jpgs():
