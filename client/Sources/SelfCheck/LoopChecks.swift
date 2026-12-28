@@ -659,6 +659,132 @@ func loopChecks() async {
     }
 
     do {
+        let h = makeLoop(actionEvents([])) {
+            $0.loop.noProgressLimit = 2
+            $0.loop.maxSteps = 5
+        }
+        let drag = "drag 620 570 730 480 850 480 960 570"
+        h.transport.scripts = [
+            actionEvents([drag, "wait 100"]),
+            actionEvents(["wait 100"]),
+            actionEvents([drag, "wait 100"]),
+            actionEvents(["wait 100"]),
+            actionEvents([drag, "wait 100"]),
+        ]
+        let result = await h.loop.run(task: "test", session: h.session)
+        check.expectEqual(result.outcome, Loop.Outcome.exhausted,
+                          "wait-interleaved drags stay one repeated intent")
+        check.expect(h.session.notes.contains("禁止原样重发"),
+                     "repeat hint forbids resending the same action")
+        check.expect(h.session.history.contains { $0.r.hasPrefix("BLOCKED: duplicate action") },
+                     "repeat beyond the limit is blocked")
+        let dragRuns = h.runner.actions.filter { $0.verb == Verb.drag }.count
+        check.expectEqual(dragRuns, 2, "wait-interleaved duplicate drag stopped after threshold")
+    }
+
+    do {
+        let h = makeLoop(actionEvents([])) {
+            $0.loop.noProgressLimit = 3
+            $0.loop.maxSteps = 5
+        }
+        let repeated = "drag 100 100 200 200"
+        let changed = "drag 300 300 400 400"
+        h.transport.scripts = [
+            actionEvents([repeated]),
+            actionEvents([repeated]),
+            actionEvents([repeated]),
+            actionEvents([repeated]),
+            actionEvents([changed]),
+        ]
+        let result = await h.loop.run(task: "test", session: h.session)
+        check.expectEqual(result.outcome, Loop.Outcome.exhausted,
+                          "blocked duplicate does not stop a changed action")
+        check.expectEqual(h.runner.actions.count, 4,
+                          "duplicate action is not injected but changed action is")
+        check.expectEqual(h.runner.actions.last?.line, changed, "changed drag runs")
+        check.expect(h.session.history.contains {
+            $0.r.hasPrefix("BLOCKED: duplicate action")
+                && $0.a.contains(repeated)
+        }, "blocked duplicate records a non-ok history result")
+        check.expectEqual(h.session.history.last?.r, "ok", "changed action succeeds")
+    }
+
+    do {
+        let h = makeLoop(actionEvents(["wait 100"])) {
+            $0.loop.noProgressLimit = 3
+            $0.loop.maxSteps = 10
+        }
+        let result = await h.loop.run(task: "test", session: h.session)
+        check.expectEqual(result.outcome, Loop.Outcome.noProgress,
+                          "pure waits still stop as no_progress")
+        check.expectEqual(result.steps, 6, "pure waits counted under the repeat rule")
+        check.expectEqual(result.reason, "repeated actions", "pure wait reason")
+        check.expect(h.session.notes.contains("禁止原样重发"),
+                     "pure wait hint forbids resending")
+    }
+
+    do {
+        let h = makeLoop(actionEvents(["press z"])) {
+            $0.loop.noProgressLimit = 2
+            $0.loop.maxSteps = 10
+        }
+        let result = await h.loop.run(task: "test", session: h.session)
+        check.expectEqual(result.outcome, Loop.Outcome.noProgress,
+                          "repeated undo presses are bounded and stop")
+        check.expectEqual(result.steps, 4, "repeated undo counted")
+        check.expectEqual(h.runner.actions.count, 2,
+                          "repeated undo runs only up to the limit before blocking")
+        check.expect(h.session.history.contains { $0.r.hasPrefix("BLOCKED: duplicate action") },
+                     "repeated undo records a blocked history result")
+    }
+
+    do {
+        let a = Element(n: 1, pid: 1, role: "button", label: "A", value: "", box: [10, 10, 20, 20],
+                        center: [20, 20], enabled: true, secure: false, window: "")
+        let b = Element(n: 2, pid: 1, role: "button", label: "B", value: "", box: [40, 10, 20, 20],
+                        center: [50, 20], enabled: true, secure: false, window: "")
+        let h = makeLoop(actionEvents([]), elements: [a, b]) {
+            $0.loop.noProgressLimit = 2
+            $0.loop.maxSteps = 3
+        }
+        h.transport.scripts = [
+            actionEvents(["click #1"]),
+            actionEvents(["click #2"]),
+            actionEvents(["click #1"]),
+        ]
+        let result = await h.loop.run(task: "test", session: h.session)
+        check.expectEqual(result.outcome, Loop.Outcome.exhausted,
+                          "changing target is not treated as a duplicate")
+        check.expectEqual(h.runner.actions.count, 3, "distinct clicks all run")
+        check.expect(!h.session.history.contains { $0.r.hasPrefix("BLOCKED") },
+                     "distinct clicks are never blocked")
+    }
+
+    do {
+        let a = Element(n: 1, pid: 1, role: "button", label: "A", value: "", box: [10, 10, 20, 20],
+                        center: [20, 20], enabled: true, secure: false, window: "")
+        let b = Element(n: 2, pid: 1, role: "button", label: "B", value: "", box: [40, 10, 20, 20],
+                        center: [50, 20], enabled: true, secure: false, window: "")
+        let h = makeLoop(actionEvents([]), elements: [a, b]) {
+            $0.loop.noProgressLimit = 2
+            $0.loop.maxSteps = 8
+        }
+        h.transport.scripts = (0..<8).map { index in
+            actionEvents([index % 2 == 0 ? "click #1" : "click #2"])
+        }
+        let result = await h.loop.run(task: "test", session: h.session)
+        check.expectEqual(result.outcome, Loop.Outcome.noProgress,
+                          "alternating actions are blocked and stop early")
+        check.expectEqual(result.steps, 6, "alternating repeats counted")
+        check.expectEqual(h.runner.actions.count, 4,
+                          "alternating repeats run only until the limit")
+        check.expect(h.session.history.contains { $0.r.hasPrefix("BLOCKED") },
+                     "alternating repeat records a blocked result")
+        check.expect(h.session.notes.contains("动作在两个操作之间交替重复"),
+                     "alternating hint still reaches notes")
+    }
+
+    do {
         let s = SessionState(id: "s_pause", task: "t")
         s.set(status: .running)
         s.pause(.userInput, at: 10)
