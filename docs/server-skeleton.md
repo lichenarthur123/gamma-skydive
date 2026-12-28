@@ -115,7 +115,7 @@ server/
 | `model` | string | 否 | 仅标注用；网关忽略，上游固定服务端模型。客户端 `transport.endpoint=local` 不发送该字段，`cloud` 端点发送 `transport.cloud.model`（见 `docs/client-skeleton.md` §5.1、§10） |
 | `temperature` | float | 否 | 0–2，动作生成建议 0.1，校验建议 0 |
 | `top_p` | float | 否 | 0–1，动作生成建议 0.9 |
-| `max_tokens` | int | 否 | 1–512；动作生成默认 512，校验默认 64 |
+| `max_tokens` | int | 否 | 1–8192；动作生成默认 512，校验默认 64；客户端 `prompt.thinking=true` 时建议调大 |
 | `stream` | bool | 否 | `true` 时按 SSE 转发 |
 | `stop` | string \| array | 否 | 原样转发；不要依赖它切分动作行 |
 | `chat_template_kwargs` | object | 否 | 透传给模型 chat template：默认关闭思考 `{"enable_thinking": false}`；客户端 `prompt.thinking=true` 时动作生成请求传 `true`，`done` 校验请求恒为 `false` |
@@ -199,7 +199,7 @@ data: [DONE]
 | 图片数量 | ≤ 2 张 | 400 `too_many_images` |
 | 图片格式 | base64 data URL | 400 `invalid_image` |
 | 图片长边 | ≤ 1600 px | 413 `image_too_large` |
-| `max_tokens` | 1–512 | 400 `invalid_request` |
+| `max_tokens` | 1–8192 | 400 `invalid_request` |
 | 未知字段 | 白名单外拒绝 | 400 `invalid_request` |
 
 服务端关键配置：`max-model-len=8192`、prefix caching 开启、xgrammar 结构化输出、单请求上游超时 120 s、网关并发槽 4。
@@ -340,7 +340,7 @@ data: [DONE]
 | history | 120–260（含元素语义与失败前缀，≤ 8 条） |
 | notes | ≤ 800 |
 | image（1024 长边） | 900–1500 |
-| 输出 | ≤ 512 |
+| 输出 | ≤ 512（默认；`prompt.max_tokens` 可配至 8192） |
 | **合计** | **约 2–5k** |
 
 客户端裁剪顺序：`elements` 截断到 `prompt.max_elements`（默认 120，配置上限 120）→ `history` 截断到 `prompt.history_limit`（默认 8）→ 图像长边 1024（服务端硬上限 1600）。禁止裁剪 `system`、`task`。
@@ -587,7 +587,7 @@ WantedBy=multi-user.target
 | 9 | B | 拔插网线 | 10 秒内恢复，客户端重连成功 |
 | 10 | B | 重启 Spark | 地址与服务自动恢复，`/readyz` 5 分钟内通过 |
 | 11 | B | 端口暴露 | 从办公网无法访问 8000；8080 仅 `10.10.10.0/24` 可访问 |
-| 12 | B | 网关限制 | 请求体 > 4 MB 返回 413；图片 1601 px 返回 413 `image_too_large`；`max_tokens=513` 返回 400；未知字段返回 400；旧接口返回 404 |
+| 12 | B | 网关限制 | 请求体 > 4 MB 返回 413；图片 1601 px 返回 413 `image_too_large`；`max_tokens=8193` 返回 400；未知字段返回 400；旧接口返回 404 |
 | 13 | B | 客户端联调 | `done` 校验返回 `reject` 时任务不结束；默认配置下客户端发 `enable_thinking=false` 后无思考段 |
 
 阶段 A 通过即可认为“模型与推理链路可用”；阶段 B 才代表“服务端可交付”。
@@ -636,3 +636,4 @@ WantedBy=multi-user.target
 | 2026-12-28 | §7 同步客户端 `done` 文本守卫与加强后的校验提示词：命中否定结论时客户端在发校验请求前直接驳回（`FAILED: rejected_done`、notes 前置 `结论自相矛盾：…`、与 verify reject 共用 `blockedDones` 计数，达上限 `failed` 原因 `done rejected N times`）；校验提示词要求截图显示未过关/失败/结算未达标/超时或结果明显未出现时输出 `reject`，不得因动作记录结束或模型自称完成输出 `ok`；跨端 API 字段与请求结构不变 | 客户端新增 `DoneGuard.swift` 与 `Prompt.swift` 校验规则，服务端仍只透传请求，契约同步说明 `done` 校验前置守卫行为 |
 | 2026-12-28 | §7 同步客户端系统提示词与 `DoneGuard` 去 case 耦合：`stepRules` 删除具体 case 的画布/游戏文案，仅保留通用 `drag` 曲线能力与截图到动作延迟提醒；`DoneGuard` 命中词表移除 case 专属词 `落水过多`；跨端 API 字段、请求结构、系统提示词装配结构不变 | owner 要求系统提示词不得与具体 case 耦合，case 规则仅保留在 arenabench manifest 任务文本中 |
 | 2026-12-29 | §4.2 / §5.2 / §5.3 / §5.7 / §6 / §11 / §13.6 同步客户端新增 `prompt.thinking`（默认 `false`）与 `prompt.coordinate_grid_interval`（默认 100）：动作生成请求的 `chat_template_kwargs.enable_thinking` 跟随 `prompt.thinking`，`done` 校验请求恒为 `false`；动作生成截图坐标网格按 `coordinate_grid_interval` 绘制，服务端原样转发图片；跨端 API 字段、请求结构与白名单不变 | 客户端将感知与推理参数化，默认行为与旧版一致，服务端无需改动 |
+| 2026-12-29 | §4.2 / §4.4 / §6.1 / §13.6 同步客户端 `prompt.max_tokens` 校验范围 1–512 → 1–8192（默认 512，thinking 开启时建议调大），网关 `max_tokens` 上限与验收用例同步为 8192 / `max_tokens=8193` 返回 400；API 字段与白名单不变 | 真实 qwen 端点开启 `prompt.thinking` 时 512 token 被思考过程耗尽导致 `content` 为空，客户端放宽动作生成输出上限后跨端限制同步 |
