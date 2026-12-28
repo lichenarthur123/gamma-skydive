@@ -313,7 +313,17 @@ public final class Loop {
 
             if let done = ctx.pendingDone {
                 var rejected = false
-                if deps.config.loop.verifyBeforeDone {
+                var guardRejected = false
+                if let negative = DoneGuard.negativeConclusion(in: done.text) {
+                    emit("done guard: rejected (\(negative))")
+                    session.append(history: HistoryItem(a: historyAction(done, table: table),
+                                                        r: "FAILED: rejected_done"))
+                    prepend("结论自相矛盾：done 文本显示任务未达成（\(negative)）。若确实未成功请输出 fail \"原因\"；若还能补救请继续动作，不要输出 done。",
+                            to: session)
+                    rejected = true
+                    guardRejected = true
+                    blockedDones += 1
+                } else if deps.config.loop.verifyBeforeDone {
                     deps.source.markAction(at: deps.clock.now())
                     let after = deps.source.latest(after: deps.clock.now(), waitMs: 800) ?? frame
                     let before = ctx.lastActionFrame ?? frame
@@ -352,15 +362,17 @@ public final class Loop {
                         prepend("验证驳回：\(reason)。请执行未完成的下一步动作，不要再次输出 done\(exportHint)；确实无法继续时才输出 fail", to: session)
                         rejected = true
                         blockedDones += 1
-                        if blockedDones >= deps.config.loop.noProgressLimit {
-                            record(session: session, step: step, task: task, frame: frame, table: table,
-                                   lines: ctx.executedLines, results: ctx.results, model: ctx.model,
-                                   request: ctx.request, timing: makeTiming(ctx), usage: ctx.usage)
-                            session.set(status: .failed)
-                            return TaskResult(outcome: .failed, steps: step + 1,
-                                              reason: "verification rejected done \(blockedDones) times")
-                        }
                     }
+                }
+                if rejected, blockedDones >= deps.config.loop.noProgressLimit {
+                    record(session: session, step: step, task: task, frame: frame, table: table,
+                           lines: ctx.executedLines, results: ctx.results, model: ctx.model,
+                           request: ctx.request, timing: makeTiming(ctx), usage: ctx.usage)
+                    session.set(status: .failed)
+                    let reason = guardRejected
+                        ? "done rejected \(blockedDones) times"
+                        : "verification rejected done \(blockedDones) times"
+                    return TaskResult(outcome: .failed, steps: step + 1, reason: reason)
                 }
                 if !rejected {
                     let result = ActionResult(actionID: actionID(session, step, ctx.actionIndex),
@@ -629,9 +641,10 @@ public final class Loop {
             return .stopStream
         }
 
+        let executedAction = compensatedAction(action, context: ctx)
         let started = deps.clock.now()
         ctx.lastActionFrame = ctx.frame
-        let result = await deps.runner.run(action, frame: ctx.frame, table: ctx.table)
+        let result = await deps.runner.run(executedAction, frame: ctx.frame, table: ctx.table)
         var stamped = result
         stamped.actionID = actionID(ctx.session, ctx.step, ctx.actionIndex)
         stamped.ms = Int(deps.clock.ms(since: started))
@@ -649,12 +662,12 @@ public final class Loop {
             ctx.stepTouchesScreen = true
             if action.verb == .scroll { ctx.stepScrolls += 1 } else { ctx.stepOtherScreenVerbs += 1 }
         }
-        ctx.executedLines.append(action.line)
+        ctx.executedLines.append(executedAction.line)
         if !intent.isEmpty {
             ctx.executedIntents.append(intent)
             ctx.attemptedIntents.append(intent)
         }
-        ctx.sessionActions.append(action.line)
+        ctx.sessionActions.append(executedAction.line)
         ctx.actionIndex += 1
         let now = deps.clock.now()
         ctx.lastActionTS = now
@@ -671,8 +684,8 @@ public final class Loop {
         }
 
         let summary = result.error.map { "FAILED: \($0)" } ?? "ok"
-        ctx.session.append(history: HistoryItem(a: historyAction(action, table: ctx.table), r: summary))
-        emit("act \(action.line) -> \(result.error ?? "ok")")
+        ctx.session.append(history: HistoryItem(a: historyAction(executedAction, table: ctx.table), r: summary))
+        emit("act \(executedAction.line) -> \(result.error ?? "ok")")
         if let err = result.error, err.hasPrefix("element_disabled") {
             prepend("该元素当前不可用：换一个元素；导航可用键盘，cmd+↑ 回上一层，cmd+shift+g 前往文件夹。",
                     to: ctx.session)
@@ -696,6 +709,40 @@ public final class Loop {
             return .stopStream
         }
         return .proceed
+    }
+
+    /// Before a coordinate action runs, compare the model's frame with the
+    /// newest capture and shift the action's screen points by the estimated
+    /// whole-screen translation. Disabled unless `loop.drift_compensation` is
+    /// true; element-addressed and non-coordinate actions are untouched.
+    private func compensatedAction(_ action: Action, context ctx: StepContext) -> Action {
+        guard deps.config.loop.driftCompensation,
+              DriftCompensator.hasScreenCoordinates(action) else { return action }
+        let now = deps.clock.now()
+        guard let fresh = deps.source.latest(after: now, waitMs: 0),
+              fresh.ts > ctx.frame.ts else {
+            emit("drift: skip no_new_frame")
+            return action
+        }
+        let outcome = DriftCompensator.compensate(
+            oldJPEG: ctx.frame.jpeg, newJPEG: fresh.jpeg,
+            frameWidth: ctx.frame.width, frameHeight: ctx.frame.height,
+            newWidth: fresh.width, newHeight: fresh.height,
+            maxShiftPx: deps.config.loop.driftCompensationMaxPx)
+        switch outcome {
+        case .applied(let dx, let dy, _):
+            guard let shifted = DriftCompensator.shifted(action, dx: dx, dy: dy,
+                                                         width: ctx.frame.width,
+                                                         height: ctx.frame.height) else {
+                emit("drift: skip below_min")
+                return action
+            }
+            emit("drift: dx=\(dx) dy=\(dy) applied")
+            return shifted
+        case .skipped(let reason):
+            emit("drift: skip \(reason)")
+            return action
+        }
     }
 
     private func makeTiming(_ ctx: StepContext) -> StepRecord.Timing {

@@ -328,6 +328,8 @@ data: [DONE]
 
 字段定义、截断规则与请求示例见 `docs/client-skeleton.md` §4.3、§6。
 
+客户端本地另有可选配置 `loop.drift_compensation`（bool，默认 `false`）与 `loop.drift_compensation_max_px`（默认 400）：仅在坐标动作交给客户端执行器前，用最新本地帧与模型帧做灰度平移匹配并修正客户端执行坐标；不改变上行 `messages`、图像、请求字段或服务端 API 契约，服务端无感知（详见 `docs/client-skeleton.md` §6、§10）。
+
 ### 6.1 token 预算（单步，客户端参考）
 
 | 部分 | 估算 |
@@ -353,7 +355,7 @@ data: [DONE]
 
 | 调用 | 由谁发起 | 触发 | 输入 | 成本 |
 |---|---|---|---|---|
-| `done` 校验 | 客户端 | 解析到 `done` 且 `loop.verify_before_done=true`（actions 取会话动作尾部 24 条，为空记 `(无)`） | 非流式 chat 请求：text + before 图 + after 图 | 中 |
+| `done` 校验 | 客户端 | 解析到 `done` 后先跑 `DoneGuard` 文本守卫（命中未过关/失败/超时等否定结论则直接驳回，不发校验请求）；未命中且 `loop.verify_before_done=true` 时发前后帧校验（actions 取会话动作尾部 24 条，为空记 `(无)`） | 非流式 chat 请求：text + before 图 + after 图 | 中 |
 | 规划 | 客户端（可选，未实现调用点） | — | 纯文本 chat 请求，无图 | 低 |
 
 `done` 校验请求约定：
@@ -361,6 +363,7 @@ data: [DONE]
 - `messages`：单条 `user`，`content` 数组依次为 `text`、before 图、after 图
 - `temperature=0`、`max_tokens=prompt.verify_max_tokens`（默认 64）、`chat_template_kwargs.enable_thinking=false`、可选 `guided_grammar`（`root ::= verdict " " string`，`verdict ::= "ok" | "reject" | "unknown"`）
 - 客户端解析首词：`ok` 通过；`reject` 驳回（记 `FAILED: verify_failed`、notes 前置“验证驳回：…”并继续）；`unknown`/空回复/解析失败/请求失败按无结论 fail-open
+- 客户端在发校验请求前先用 `DoneGuard.negativeConclusion(in:)` 检查 `done` 文本：明确表达任务未达成（中文未过关/未通过/未完成/失败/落水过多/超时/未达标/0 分等，英文 not passed/failed/timeout/not completed 等，大小写不敏感；排除 `已通过验证`/`没有失败记录`/`没有超时` 等正向上下文）时直接按驳回处理（历史记 `FAILED: rejected_done`，`notes` 前置 `结论自相矛盾：…`，与 verify reject 共用 `blockedDones` 计数，达 `no_progress_limit` 以 `failed` 结束、原因 `done rejected N times`），不发校验请求；`done.text` 为空时跳过守卫。校验提示词要求：任务要求达成某个目标、通过某项测试或通关某个游戏关卡而截图显示未过关、失败、结算未达标、超时或任务要求的结果明显没有出现时必须输出 `reject` 并说明未达成项，不得因为动作记录结束或模型自称完成就输出 `ok`，结算画面显示未过关/失败/未达标/超时时即使动作记录看起来完整也输出 `reject`
 
 详见 `docs/client-skeleton.md` §6。生成与校验复用同一 worker，会争抢 KV 与带宽，校验频率由客户端控制（每次 `done` 一次）。
 
@@ -629,3 +632,5 @@ WantedBy=multi-user.target
 | 2026-12-28 | 客户端完整任务基准更名为 arenabench：§6.2、§12 的评测引用同步改为 arenabench | 与客户端 `docs/bench.md` 的 stepbench / arenabench 命名保持一致 |
 | 2026-12-28 | §6 注明动作生成截图可由客户端按 `prompt.coordinate_grid` 在本地叠加坐标网格（宽高与坐标系不变），`system` 规则补网格刻度说明与画布提示词消融（移除固定坐标示例、落水按最新截图重新对齐、截图到动作延迟提醒）；跨端 API/图片字段契约不变，服务端原样转发 | 客户端低成本画布优化：可选截图坐标网格 + 系统提示词消融，服务端无需改动 |
 | 2026-12-28 | §6 注明客户端 `[notes]` 可包含本地事件日志生成的观察注记（`观察：游戏事件：…`），服务端按普通文本原样转发；跨端 API 与字段契约不变 | 客户端新增 arenabench 状态事件反馈，仅在本地提示词 notes 中注入，无服务端改动 |
+| 2026-12-28 | §6 注明客户端本地 `loop.drift_compensation` / `loop.drift_compensation_max_px` 配置（默认关闭）只在客户端执行坐标动作前做本地帧平移补偿，不改变跨端消息、图像与服务端 API 契约 | 客户端新增坐标动作执行前屏幕漂移补偿能力，需在两份骨架文档同步配置键与行为说明 |
+| 2026-12-28 | §7 同步客户端 `done` 文本守卫与加强后的校验提示词：命中否定结论时客户端在发校验请求前直接驳回（`FAILED: rejected_done`、notes 前置 `结论自相矛盾：…`、与 verify reject 共用 `blockedDones` 计数，达上限 `failed` 原因 `done rejected N times`）；校验提示词要求截图显示未过关/失败/结算未达标/超时或结果明显未出现时输出 `reject`，不得因动作记录结束或模型自称完成输出 `ok`；跨端 API 字段与请求结构不变 | 客户端新增 `DoneGuard.swift` 与 `Prompt.swift` 校验规则，服务端仍只透传请求，契约同步说明 `done` 校验前置守卫行为 |

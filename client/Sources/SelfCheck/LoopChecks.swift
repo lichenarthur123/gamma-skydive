@@ -7,12 +7,15 @@ private final class FakeSource: FrameSource {
     var changedSince = true
     var stopped = false
     var marked: [Double] = []
+    /// Frames handed out by non-blocking `latest(after:waitMs: 0)` lookups.
+    var queued: [Frame] = []
     private var calls = 0
 
     init(frame: Frame) { self.frame = frame }
 
     func latest(after ts: Double, waitMs: Int) -> Frame? {
         calls += 1
+        if waitMs == 0, !queued.isEmpty { return queued.removeFirst() }
         var f = frame
         if changingHash { f.hash = "h\(calls)" }
         return f
@@ -176,7 +179,63 @@ private func userText(_ request: ChatRequest?) -> String {
     }
 }
 
+func doneGuardChecks() {
+    let negatives: [(String, String)] = [
+        ("结算画面显示：未过关 · 140/1000，结果：落水过多，落水5次，本次运行结束。", "未过关"),
+        ("任务未完成，还需要继续", "未完成"),
+        ("测试未通过", "未通过"),
+        ("游戏失败", "失败"),
+        ("结果：落水过多", "落水过多"),
+        ("请求超时", "超时"),
+        ("未达标", "未达标"),
+        ("目标未达成", "目标未达成"),
+        ("得分 0 分", "0 分"),
+        ("The test did not pass", "did not pass"),
+        ("Task failed", "failed"),
+        ("Timeout waiting for result", "timeout"),
+        ("Operation incomplete", "incomplete"),
+        ("not completed", "not completed"),
+        ("game over without reaching the target", "game over without"),
+        ("没有过关", "没有过关"),
+        ("没成功", "没成功"),
+        ("不满足要求", "不满足要求"),
+        ("任务失败：无法继续", "任务失败"),
+    ]
+    for (text, expected) in negatives {
+        check.expectEqual(DoneGuard.negativeConclusion(in: text), expected,
+                          "done guard negative: \(text)")
+    }
+
+    let positives = [
+        "全部完成",
+        "已通过验证",
+        "没有失败记录",
+        "已导出成功",
+        "没有超时",
+        "任务已完成，文件已导出",
+        "操作成功完成",
+        "已保存并导出 xlsx 文件",
+        "All tasks completed successfully",
+        "Verification passed",
+        "No failures recorded",
+        "No timeout occurred",
+        "已通过测试，没有失败",
+        "本次操作未出现超时",
+        "通关成功",
+        "游戏结束：恭喜通关成功",
+        "completed with zero failures",
+    ]
+    for text in positives {
+        check.expectNil(DoneGuard.negativeConclusion(in: text),
+                        "done guard positive: \(text)")
+    }
+    check.expectNil(DoneGuard.negativeConclusion(in: nil), "done guard nil")
+    check.expectNil(DoneGuard.negativeConclusion(in: ""), "done guard empty")
+    check.expectNil(DoneGuard.negativeConclusion(in: "   "), "done guard blank")
+}
+
 func loopChecks() async {
+    doneGuardChecks()
     do {
         let recorder = CapturingRecorder()
         let h = makeLoop(actionEvents(["click #1", "done \"已保存\""]), elements: [testElement(1)],
@@ -880,6 +939,137 @@ func loopChecks() async {
         check.expectEqual(calls, 1, "observation hook not called again on retry")
         check.expect(userText(h.transport.requests.first).contains("观察：游戏事件：go"),
                      "retry keeps the observation from the step prompt")
+    }
+
+    do {
+        guard let oldJPEG = driftTestJPEG(width: 640, height: 400, dx: 0, dy: 0),
+              let newJPEG = driftTestJPEG(width: 640, height: 400, dx: 24, dy: -12)
+        else {
+            check.expect(false, "drift loop fixture encoding failed")
+            return
+        }
+        func driftFrame(seq: UInt32, ts: Double, jpeg: Data, hash: String) -> Frame {
+            Frame(seq: seq, ts: ts, width: 640, height: 400,
+                  display: DisplayGeometry(id: 0, x: 0, y: 0, widthPt: 640, heightPt: 400, scale: 1),
+                  changedRect: [0, 0, 640, 400], heartbeat: false, jpeg: jpeg, hash: hash)
+        }
+        let oldFrame = driftFrame(seq: 1, ts: 1, jpeg: oldJPEG, hash: "old")
+        let freshFrame = driftFrame(seq: 2, ts: 2, jpeg: newJPEG, hash: "new")
+
+        let recorder = CapturingRecorder()
+        let h = makeLoop(actionEvents(["drag 100 200 300 250 400 320"]), recorder: recorder) {
+            $0.loop.maxSteps = 1
+            $0.loop.driftCompensation = true
+        }
+        var events: [String] = []
+        h.loop.onEvent = { events.append($0) }
+        h.source.frame = oldFrame
+        h.source.queued = [freshFrame]
+        _ = await h.loop.run(task: "test", session: h.session)
+        check.expectEqual(h.runner.actions.first?.line, "drag 124 188 324 238 424 308",
+                          "drift shifts all drag points before running")
+        check.expectEqual(recorder.records.first?.actions, ["drag 124 188 324 238 424 308"],
+                          "drift logs the shifted action line")
+        check.expect(events.contains { $0.hasPrefix("drift: dx=24 dy=-12 applied") },
+                     "drift applied event emitted")
+
+        let off = makeLoop(actionEvents(["drag 100 200 300 250 400 320"])) {
+            $0.loop.maxSteps = 1
+        }
+        var offEvents: [String] = []
+        off.loop.onEvent = { offEvents.append($0) }
+        off.source.frame = oldFrame
+        off.source.queued = [freshFrame]
+        _ = await off.loop.run(task: "test", session: off.session)
+        check.expectEqual(off.runner.actions.first?.line, "drag 100 200 300 250 400 320",
+                          "drift off keeps action unchanged")
+        check.expect(!offEvents.contains { $0.hasPrefix("drift:") }, "drift off emits no drift event")
+        check.expectEqual(off.source.queued.count, 1, "drift off skips the fresh frame lookup")
+
+        let press = makeLoop(actionEvents(["press a"])) {
+            $0.loop.maxSteps = 1
+            $0.loop.driftCompensation = true
+        }
+        var pressEvents: [String] = []
+        press.loop.onEvent = { pressEvents.append($0) }
+        press.source.frame = oldFrame
+        press.source.queued = [freshFrame]
+        _ = await press.loop.run(task: "test", session: press.session)
+        check.expectEqual(press.runner.actions.first?.line, "press a",
+                          "drift leaves non-coordinate action unchanged")
+        check.expect(!pressEvents.contains { $0.hasPrefix("drift:") },
+                     "drift non-coordinate action skips compensation")
+
+        let element = makeLoop(actionEvents(["click #1"]), elements: [testElement(1)]) {
+            $0.loop.maxSteps = 1
+            $0.loop.driftCompensation = true
+        }
+        var elementEvents: [String] = []
+        element.loop.onEvent = { elementEvents.append($0) }
+        element.source.frame = oldFrame
+        element.source.queued = [freshFrame]
+        _ = await element.loop.run(task: "test", session: element.session)
+        check.expectEqual(element.runner.actions.first?.line, "click #1 left 1",
+                          "drift leaves element target unchanged")
+        check.expect(!elementEvents.contains { $0.hasPrefix("drift:") },
+                     "drift element target skips compensation")
+    }
+
+    do {
+        let h = makeLoop(actionEvents(["click #1",
+                                       "done \"结算画面显示：未过关 · 140/1000，结果：落水过多，落水5次，本次运行结束。\""]),
+                         elements: [testElement(1)]) {
+            $0.loop.maxSteps = 1
+        }
+        var events: [String] = []
+        h.loop.onEvent = { events.append($0) }
+        let result = await h.loop.run(task: "test", session: h.session)
+        check.expectEqual(result.outcome, Loop.Outcome.exhausted,
+                          "done guard rejects negative done")
+        check.expect(h.session.status != .done, "done guard does not close the session")
+        check.expect(h.session.history.contains { $0.r == "FAILED: rejected_done" },
+                     "done guard history is FAILED: rejected_done")
+        check.expect(h.session.notes.contains("结论自相矛盾"), "done guard prepends hint")
+        check.expect(h.session.notes.contains("未过关"), "done guard hint carries matched term")
+        check.expectEqual(h.transport.verifyCalls, 0, "done guard rejects before verify")
+        check.expect(events.contains { $0.contains("done guard: rejected") },
+                     "done guard emits log event")
+    }
+
+    do {
+        let h = makeLoop(actionEvents(["done \"未过关\""])) {
+            $0.loop.maxSteps = 10
+        }
+        let result = await h.loop.run(task: "test", session: h.session)
+        check.expectEqual(result.outcome, Loop.Outcome.failed,
+                          "repeated done guard rejections fail")
+        check.expectEqual(result.steps, 3, "done guard limit uses no_progress_limit")
+        check.expectEqual(result.reason, "done rejected 3 times", "done guard failure reason")
+        check.expectEqual(h.session.status, SessionStatus.failed, "done guard failure status")
+        check.expectEqual(h.transport.verifyCalls, 0, "done guard never verifies negative done")
+    }
+
+    do {
+        let h = makeLoop(actionEvents(["done \"未达标\""])) {
+            $0.loop.verifyBeforeDone = false
+            $0.loop.maxSteps = 1
+        }
+        let result = await h.loop.run(task: "test", session: h.session)
+        check.expectEqual(result.outcome, Loop.Outcome.exhausted,
+                          "done guard works with verify disabled")
+        check.expect(h.session.history.contains { $0.r == "FAILED: rejected_done" },
+                     "done guard history with verify disabled")
+        check.expectEqual(h.transport.verifyCalls, 0, "done guard skips verify when disabled")
+    }
+
+    do {
+        let h = makeLoop(actionEvents(["done \"已导出成功，全部完成\""])) {
+            $0.loop.maxSteps = 1
+        }
+        let result = await h.loop.run(task: "test", session: h.session)
+        check.expectEqual(result.outcome, Loop.Outcome.done,
+                          "positive done is not guarded")
+        check.expectEqual(h.transport.verifyCalls, 1, "positive done still verifies")
     }
 
     do {
