@@ -105,10 +105,26 @@ func configChecks() {
         check.expectEqual(error as? ConfigError, ConfigError.invalidValue("prompt.temperature"),
                           "invalid prompt temperature error")
     }
-    if let error = check.expectThrows("invalid prompt max_tokens",
-                                      { try Config.decode(Data(#"{"prompt":{"max_tokens":600}}"#.utf8)) }) {
+    if let parsed = try? Config.decode(Data(#"{"prompt":{"max_tokens":2048}}"#.utf8)) {
+        check.expectEqual(parsed.prompt.maxTokens, 2048, "prompt max_tokens 2048 accepted")
+        check.expectNoThrow(try parsed.validate(), "prompt max_tokens 2048 validates")
+    } else {
+        check.expect(false, "prompt max_tokens 2048 rejected")
+    }
+    if let parsed = try? Config.decode(Data(#"{"prompt":{"max_tokens":4096}}"#.utf8)) {
+        check.expectEqual(parsed.prompt.maxTokens, 4096, "prompt max_tokens 4096 accepted")
+    } else {
+        check.expect(false, "prompt max_tokens 4096 rejected")
+    }
+    if let error = check.expectThrows("invalid prompt max_tokens low",
+                                      { try Config.decode(Data(#"{"prompt":{"max_tokens":0}}"#.utf8)) }) {
         check.expectEqual(error as? ConfigError, ConfigError.invalidValue("prompt.max_tokens"),
-                          "invalid prompt max_tokens error")
+                          "invalid prompt max_tokens low error")
+    }
+    if let error = check.expectThrows("invalid prompt max_tokens high",
+                                      { try Config.decode(Data(#"{"prompt":{"max_tokens":9000}}"#.utf8)) }) {
+        check.expectEqual(error as? ConfigError, ConfigError.invalidValue("prompt.max_tokens"),
+                          "invalid prompt max_tokens high error")
     }
     if let error = check.expectThrows("invalid prompt history_limit",
                                       { try Config.decode(Data(#"{"prompt":{"history_limit":0}}"#.utf8)) }) {

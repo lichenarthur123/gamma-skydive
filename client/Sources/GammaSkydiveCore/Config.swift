@@ -440,7 +440,7 @@ public struct Config: Codable, Equatable, Sendable {
         }
         guard (0...2).contains(prompt.temperature) else { throw ConfigError.invalidValue("prompt.temperature") }
         guard (0...1).contains(prompt.topP) else { throw ConfigError.invalidValue("prompt.top_p") }
-        guard (1...512).contains(prompt.maxTokens) else { throw ConfigError.invalidValue("prompt.max_tokens") }
+        guard (1...8192).contains(prompt.maxTokens) else { throw ConfigError.invalidValue("prompt.max_tokens") }
         guard (1...120).contains(prompt.maxElements) else { throw ConfigError.invalidValue("prompt.max_elements") }
         guard (1...8).contains(prompt.historyLimit) else { throw ConfigError.invalidValue("prompt.history_limit") }
         guard (1...512).contains(prompt.verifyMaxTokens) else {

@@ -768,7 +768,7 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 | `transport.retries` | 3 | 429/503 指数退避重试上限（初始 0.5 s，0–10）；504 固定降 `max_tokens` 重试一次；流已输出 content 后不重试 |
 | `prompt.temperature` | 0.1 | 动作生成温度（0–2）；空回复重试用 0 |
 | `prompt.top_p` | 0.9 | 动作生成 top_p（0–1） |
-| `prompt.max_tokens` | 512 | 动作生成输出上限（1–512） |
+| `prompt.max_tokens` | 512 | 动作生成输出上限（1–8192）；`prompt.thinking=true` 时建议调大，避免思考过程耗尽配额导致 `content` 为空 |
 | `prompt.max_elements` | 120 | 写入提示词的元素行上限（1–120）；超出时末行标注总数 |
 | `prompt.history_limit` | 8 | 写入提示词的历史条数上限（1–8），取最近 N 条 |
 | `prompt.verify_max_tokens` | 64 | `done` 校验输出上限（1–512） |
@@ -849,7 +849,7 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 
 失败分类固定为四类，便于定位：定位错、理解错、执行错、验证错。
 
-自检：`cd client && swift run self-check` 跑纯逻辑检查（坐标换算、变化门控、元素表与 stale、DSL、动作文法与校验、提示词组装、截图坐标网格、`done` 文本守卫、漂移补偿、事件日志读取与观察注入、流式行缓冲、SSE 与 chunk 映射、配置与端点解析、基准评分、主循环），全绿时退出码 0；2026-12-29 为 977 项通过。Command Line Tools 不带 XCTest，因此检查以普通可执行目标实现；迁移到 Xcode 后可平移为 XCTest。
+自检：`cd client && swift run self-check` 跑纯逻辑检查（坐标换算、变化门控、元素表与 stale、DSL、动作文法与校验、提示词组装、截图坐标网格、`done` 文本守卫、漂移补偿、事件日志读取与观察注入、流式行缓冲、SSE 与 chunk 映射、配置与端点解析、基准评分、主循环），全绿时退出码 0；2026-12-29 为 982 项通过。Command Line Tools 不带 XCTest，因此检查以普通可执行目标实现；迁移到 Xcode 后可平移为 XCTest。
 
 ### 13.1 与服务端联调结论（2026-12-17）
 
@@ -975,3 +975,4 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 | 2026-12-28 | 新增 `DoneGuard.swift` 纯函数 `negativeConclusion(in:)`：`done` 文本明确表达目标未达成（中文未过关/未通过/未完成/失败/落水过多/超时/未达标/0 分等，英文 not passed/failed/timeout/not completed 等，大小写不敏感）时按 verify 驳回处理，排除 `全部完成`/`已通过验证`/`没有失败记录`/`没有超时` 等正向上下文；`Loop` 在 verify 前（无论 `verify_before_done` 开关）先跑守卫，命中时 `emit("done guard: rejected (<命中词>)")`、历史记 `FAILED: rejected_done`、`notes` 前置 `结论自相矛盾：…`、`blockedDones++` 与 verify 驳回共用计数，达 `no_progress_limit` 以 `failed` 结束（原因 `done rejected N times`）；`verifyTemplate` 补规则：任务要求达成目标/通过测试或通关关卡而截图显示未过关、失败、结算未达标、超时或结果明显未出现时必须 `reject`，不得因动作记录结束或模型自称完成输出 `ok`，即使动作记录看起来完整也 `reject`；§2.2 / §3 / §4.3 / §4.7 / §6 / §11 / §13 同步；自检 817 项（新增 DoneGuard 正反例 39 项、Loop 守卫 17 项、Prompt 2 项） | 线上 `falseDone`：模型 `done "结算画面显示：未过关 · 140/1000，结果：落水过多，落水5次，本次运行结束。"` 文本自写未过关却被 verify 判 `ok`，需客户端通用文本守卫拦下并在 verify 提示词中明确失败/未过关/超时结算必须 `reject`；未做真实驱动验证 |
 | 2026-12-28 | 清除系统提示词与 DoneGuard 中的具体 case 耦合：`PromptBuilder.stepRules` 删除「在画布上作画或玩动态小游戏时…」整段 case 文案，`drag` 曲线说明改为通用的「可用于连续曲线拖拽」，截图到动作执行延迟/动态画面以最新截图重新定位保留为通用句；`DoneGuard` 移除 case 词 `落水过多`；`PromptChecks` 改为断言 `stepRules`/`verifyText` 不含 `雪地`/`落水`/`企鹅`/`墨水`/`画布`/`拱形桥`/`缺口`，`LoopChecks` 的 DoneGuard 样例改用通用否定短语并补 case 词不命中断言；§4.3 / §6 / §13 同步；自检 958 项 | owner 明确要求系统提示词不得与具体 case 耦合，case 专属规则只保留在 `bench/arenabench/manifest.json` 的任务文本中 |
 | 2026-12-29 | 新增通用配置 `prompt.coordinate_grid_interval`（int，默认 100，校验 20–200）与 `prompt.thinking`（bool，默认 false）：`ScreenshotGrid.overlay` 增加 `gridInterval` 参数并用于全部网格线与刻度标签；`PromptBuilder.stepRequest` 按 `prompt.coordinate_grid_interval` 画网格、按 `prompt.thinking` 传 `chat_template_kwargs.enable_thinking`，`verifyRequest` 保持 `false`；§4.3 / §10 / §13 同步，`ConfigChecks` / `PromptChecks` 补断言，自检 958 → 977 项 | 感知与推理能力参数化：网格间隔可按画面尺度配置，动作生成可按需开启 thinking，默认行为与旧版一致；系统提示词正文与跨端字段契约不变 |
+| 2026-12-29 | §10 / §13：`prompt.max_tokens` 校验范围 1–512 放宽到 1–8192（默认值保持 512），thinking 开启时建议调大；`ConfigChecks` 补 2048 / 4096 合法与 0 / 9000 非法断言，自检 977 → 982 项 | 真实 qwen 端点开启 `prompt.thinking` 时 512 token 被思考过程耗尽导致 `content` 为空（`empty reply: retrying with temperature 0`），需允许配置更大动作生成输出上限以实际启用 thinking |
