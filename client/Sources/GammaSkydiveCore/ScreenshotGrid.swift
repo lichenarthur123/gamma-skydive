@@ -11,7 +11,9 @@ public enum ScreenshotGrid {
     public static let interval = 100
     public static let defaultQuality = 0.7
 
-    public static func overlay(jpeg: Data, quality: Double = defaultQuality) -> Data? {
+    public static func overlay(jpeg: Data, quality: Double = defaultQuality,
+                               gridInterval: Int = interval) -> Data?
+    {
         guard let source = CGImageSourceCreateWithData(jpeg as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
         else { return nil }
@@ -24,7 +26,7 @@ public enum ScreenshotGrid {
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return nil }
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        drawGrid(in: context, width: width, height: height)
+        drawGrid(in: context, width: width, height: height, interval: max(1, gridInterval))
         guard let composited = context.makeImage() else { return nil }
         let output = CFDataCreateMutable(nil, 0)!
         guard let destination = CGImageDestinationCreateWithData(
@@ -36,7 +38,7 @@ public enum ScreenshotGrid {
         return output as Data
     }
 
-    private static func drawGrid(in context: CGContext, width: Int, height: Int) {
+    private static func drawGrid(in context: CGContext, width: Int, height: Int, interval: Int) {
         context.saveGState()
         context.setShouldAntialias(false)
         context.setLineWidth(1)

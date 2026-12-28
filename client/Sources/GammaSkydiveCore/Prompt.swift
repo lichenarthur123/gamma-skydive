@@ -93,7 +93,8 @@ public enum PromptBuilder {
         let userText = stepUserText(task: task, elements: elements, history: history,
                                     notes: notes, prompt: prompt)
         let outboundImage = prompt.coordinateGrid
-            ? (ScreenshotGrid.overlay(jpeg: image) ?? image)
+            ? (ScreenshotGrid.overlay(jpeg: image,
+                                      gridInterval: prompt.coordinateGridInterval) ?? image)
             : image
         return ChatRequest(
             messages: [
@@ -104,7 +105,7 @@ public enum PromptBuilder {
             topP: prompt.topP,
             maxTokens: prompt.maxTokens,
             stream: true,
-            chatTemplateKwargs: ChatTemplateKwargs(enableThinking: false),
+            chatTemplateKwargs: ChatTemplateKwargs(enableThinking: prompt.thinking),
             guidedGrammar: ActionsGrammar.ebnf,
             streamOptions: StreamOptions(includeUsage: true)
         )

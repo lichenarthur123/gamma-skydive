@@ -1,7 +1,7 @@
 # 客户端骨架（Client Skeleton）
 
 - 状态：骨架 / v0.10
-- 最后更新：2026-12-28
+- 最后更新：2026-12-29
 - 范围：本机进程的架构、模块边界、内部接口、提示词装配、动作语义、安全规则、日志与恢复
 - 权威性：本文档是**客户端架构与本地契约**的权威来源。跨端 HTTP/SSE 契约见 `docs/server-skeleton.md` §4；两者冲突时以服务端文档的 API 定义为准，并在同一提交内修正本文档引用。
 
@@ -60,7 +60,7 @@
 │  │ Frame / Elements ──► PromptBuilder ──► ChatRequest ──► ModelTransport（协议）       │  │
 │  │                         │ system: 规则 + DSL 语义 + caps                             │  │
 │  │                         │ user: 任务 + [elements] + [history] + [notes] + image      │  │
-│  │                         │ 参数: temperature/top_p/max_tokens/enable_thinking=false  │  │
+│  │                         │ 参数: temperature/top_p/max_tokens/enable_thinking 可配   │  │
 │  │                         │ guided_grammar = ActionsGrammar.ebnf                       │  │
 │  │                                                                                     │  │
 │  │ CompletionLineBuffer ◄── StreamChunkMapper ◄── Loop ◄── CompletionEvent             │  │
@@ -287,7 +287,7 @@ ElementTable { id: string, frame_id: string, built_ts: int, elements: [Element] 
 客户端每步发 `POST /v1/chat/completions`（cloud 端点为 `POST {transport.cloud.base_url}/chat/completions`），请求体由 `PromptBuilder.stepRequest` 生成，经 `ResolvedEndpoint.prepare` 按端点补齐字段：
 
 - `messages[0]`：`role=system`，固定规则 + 动作 DSL 语义 + 当前 `caps`（跨步不变，利于 prefix cache）
-- `messages[1]`：`role=user`，`content` 数组 = 1 个 `text` part + 1 个 `image_url` part（JPEG base64 data URL；`prompt.coordinate_grid=true` 时上传前由 `ScreenshotGrid` 叠加坐标网格，尺寸不变）
+- `messages[1]`：`role=user`，`content` 数组 = 1 个 `text` part + 1 个 `image_url` part（JPEG base64 data URL；`prompt.coordinate_grid=true` 时上传前由 `ScreenshotGrid` 按 `prompt.coordinate_grid_interval` 叠加坐标网格，尺寸不变）
 - `text` part 结构：
 
 ```
@@ -305,12 +305,12 @@ ElementTable { id: string, frame_id: string, built_ts: int, elements: [Element] 
 <≤800 字符，空则为 (无)>
 ```
 
-- 请求字段：`messages`、`temperature`、`top_p`、`max_tokens`、`stream=true`、`chat_template_kwargs: {"enable_thinking": false}`、`guided_grammar: ActionsGrammar.ebnf`、`stream_options: {"include_usage": true}`；`local` 端点不发 `model`，`cloud` 端点附加 `"model": "<transport.cloud.model>"`；两种端点都不发 `n` / `response_format` / `guided_decoding` / `logprobs` / `structured_outputs`
-- 默认参数来自 `prompt.*`：`temperature=0.1`、`top_p=0.9`、`max_tokens=512`、`max_elements=120`、`history_limit=8`、`coordinate_grid=false`
+- 请求字段：`messages`、`temperature`、`top_p`、`max_tokens`、`stream=true`、`chat_template_kwargs: {"enable_thinking": <prompt.thinking>}`（默认 `false`；`done` 校验请求恒为 `false`）、`guided_grammar: ActionsGrammar.ebnf`、`stream_options: {"include_usage": true}`；`local` 端点不发 `model`，`cloud` 端点附加 `"model": "<transport.cloud.model>"`；两种端点都不发 `n` / `response_format` / `guided_decoding` / `logprobs` / `structured_outputs`
+- 默认参数来自 `prompt.*`：`temperature=0.1`、`top_p=0.9`、`max_tokens=512`、`max_elements=120`、`history_limit=8`、`coordinate_grid=false`、`coordinate_grid_interval=100`、`thinking=false`
 - system 规则包含多步骤推进与收尾约束（未完成全部要求不得 `done`；完成信息收集后若任务还要求发送/提交/转告，必须继续操作对应应用；任务文本已说明当前状态完成并要求输出 `done` 时直接输出 `done`，不要为了确认再点保存、提交或加入类按钮）、动作语义（`move` 移动鼠标到目标悬停、`drag x1 y1 x2 y2` 直线拖拽、`drag x1 y1 x2 y2 x3 y3 ...` 带中间点拖拽（连续曲线），总点数最多 32，按住鼠标依次经过各点（提示词不附固定数字坐标示例）、截图到动作执行之间存在延迟，动态画面或镜头滚动时以最新截图重新定位且不要把旧截图的像素位置直接照搬、`focus #N` 只聚焦不点击不输入、`point` 只做位置高亮不移动鼠标不点击；system 规则保持通用，不写具体 case 的文案）、浏览器只操作网页内容并使用页面搜索框、在列表/搜索结果页用正数像素 `dy`（示例 300–600）的 `scroll` 查看后续条目而不点进详情页、`press cmd+[` 返回上一页、按截图坐标点击元素表未列出的控件、元素编号只能取当前 `[elements]` 中列出的编号（不得复用上一帧或编造编号，也不得写成 `#0`）、用 `say` 逐条记录截图中明确可见的条目且不得编造或混拼、`say` 会覆盖原笔记、按页面从上到下的顺序累积条目（每滚动一次先补录新出现的条目，不用后面的条目替换前面的，达到数量后停止滚动）、笔记与待发送消息保持简洁（每条只写序号、截短标题、价格与评分，总长 ≤ 300 字）、点击输入框后即使提示 `NO EFFECT` 也可继续 `type "内容"`、输入框为 `textfield` / `textarea` / `searchfield` 时用 `click #N` 后 `type "内容"` 并用 `press enter` 发送、带 `(focused)` 的控件当前已有输入焦点可直接 `type "内容"` 不必再点、目标会话未打开时先点击消息列表或搜索结果中的会话条目，聊天窗口已打开时直接输入底部输入框而不要点击窗口顶部的聊天标题/联系人名/头像等操作原则、Preview 调整亮度/饱和度用 `alt+cmd+c` 打开「调整颜色」面板（勿点检查器/旋转/移除背景）拖动曝光/饱和度滑块后 `cmd+s` 保存、访达逐个重命名后选中项可能仍是刚改名的文件（改下一个前按最新截图与元素表确认，批量改名可在终端用单条 `for` 命令）、每一步都必须包含操作界面的动作、勿连续多步只输出 `say`、终端先看截图底部当前输入行（已显示完整命令或正在等待执行只按 `press enter`，勿再 `type` 或 `ctrl+u`；输入行为空勿按 `ctrl+u`，无效果也勿重复按；终端停在续行提示（如 `for>`、`cmdand for>`）或引号未闭合时先 `press ctrl+c` 中断回到普通提示符；只有普通输入行确实粘着残留文字并出现 `command not found` 才按一次 `press ctrl+u`，下一步把整条命令放在一个 `type "..."` 里输入并紧接着 `press enter`，尽量同一步完成，勿拆成多次 `type`、带换行或反复叠加输入；找文件用 `mdfind -name` 或 `find ~/Desktop`，勿 `find /`；写剪贴板用 `printf '%s' '内容' | pbcopy`；执行后 `wait 1000` 查看输出；勿为简单任务安装第三方包）、读取 PDF 在终端用一条 `for f in 目录/*.pdf; do echo "=== $(basename "$f") ==="; osascript -l JavaScript -e 'function run(argv){ ObjC.import("PDFKit"); return ObjC.unwrap($.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(argv[0])).string); }' "$f" | awk 'NR<=13{ if(/@/)seen=1; print; next } /@/ && !seen { if(NR>14) print prev; print; exit } {prev=$0}'; done` 一次读取目录内全部 PDF（每篇输出前 13 行与邮箱行/跨行邮箱上一行，必须保留 `ObjC.import("PDFKit")` 且 `$f` 放在 JXA 单引号外，勿依赖 `pdftotext` 或第三方库）；终端 textarea 保留最新约 4000 字符可直接读取，不滚动终端、不依赖截图 OCR；第一作者取作者行最左边第一个姓名（忽略 →、*、上标等标记），邮箱按姓名拼音对应；生成或修改 `.xlsx` 直接在终端用 `osascript` 完成建表、写入与导出，不先 `open "Numbers Creator Studio"` 也不点 Numbers 界面：新建用 `set d to make new document`、`tell table 1 of sheet 1 of d`、`set value of cell "A1"`/`"B1"`/`"C1"` 写表头、数据从 `A2` 起逐行写、`export d to POSIX file "/完整路径/文件名.xlsx" as Microsoft Excel`（AppleScript 的 `A1` 导出后 Numbers 会在 xlsx 第一行附加表格名、表头落第 2 行、数据第 3 行起，校验兼容该 offset 1 布局）；值从 `[notes]` 原样写入，单位写 PDF 原文完整名称（含院系与学校全称，不简写），不改写邮箱；导出命令无输出、回到命令提示符即成功，下一步直接 `done`，勿反复 `press enter` 或重复执行命令；修改已有 `.xlsx` 时先 `osascript -e 'tell application "Numbers Creator Studio" to get name of every document'` 确认文档名，再 `osascript -e 'tell application "Numbers Creator Studio" to set value of cell "E3" of table 1 of sheet 1 of document 1 to "值或公式"'` 写每个目标单元格，最后 `osascript -e 'tell application "Numbers Creator Studio" to export front document to POSIX file "/完整路径/文件名.xlsx" as Microsoft Excel'` 覆盖导出），不要逐格点击界面；在 Numbers 界面里编辑已有 `.xlsx` 后按 `cmd+s` 不会写回原 `.xlsx`，填完表后同样要在终端执行一次上述导出命令覆盖目标文件（新建文件则写要保存的完整路径），提示 `ok` 后再 `done`（只填好单元格或只按过 `cmd+s` 还没导出时不能输出 `done`），也可用「文件」>「导出为」>「Excel…」导出；填完表格前不要打开终端或切换到其它应用，所有目标单元格填好、最后一个单元格按一次 `enter` 提交后下一步才 `open "终端"` 执行导出，不要反复点击已填好的单元格、不要重复按 `enter`、不要用 `cmd+s` 保存、也不要在导出前再检查表格，误提前切到终端先 `open "Numbers Creator Studio"` 回到文档；TextEdit 修改已有文档后必须 `cmd+s` 保存且标题栏不再显示「已编辑」；查找替换先点查找栏「替换」复选框展开两个输入框，上方为搜索框（可能残留旧搜索词）、下方为「替换为」框，用 `type #N` 整值写入要查找的词和新词、不要写反或重复追加，点「全部」后计数为 0 或正文改好即关闭查找栏直接保存，勿反复点「全部」「完成」或全选；Numbers 新建工作表用最顶部菜单栏的「插入」>「工作表」（或工作表标签栏左端加号），勿点窗口工具栏里的「插入」按钮（打开的是公式/求和下拉菜单）或右侧「复制工作表」，新表默认名如「工作表 1」，在右侧「工作表名称」文本框改名；新建表格默认带标题行和表头列，导出 xlsx 时左上角会多出一行表格名，填数据前先在右侧「表格」面板取消「标题行」「标题列」或确认表头与数据落在任务要求的单元格；新建工作簿可先 `press cmd+n` 选空白模板；计算合计/总和/平均值勿心算，用公式（如 `=SUM(A2:A20)`）或终端 `python3 -c`；Numbers 中从 xlsx 导入的时间列会被识别为日期/时间，直接对时间列 `SUM` 会显示「公式错误」，只填任务要求的单元格、不要修改任务没要求改的原有汇总单元格（即使显示公式错误），时间按小时求和用 `=SUM(HOUR(起始:结束))+SUM(MINUTE(起始:结束))/60` 再乘时薪（如 `=(SUM(HOUR(B3:B7))+SUM(MINUTE(B3:B7))/60)*F3`），也可直接填正确数值结果；单元格显示「公式错误」时点击该单元格直接 `type` 新公式再 `press enter` 替换；公式输入并按 `enter` 后若单元格已显示数值或「公式结果」说明已生效，不要再点击该单元格或公式编辑栏的「好」按钮，下一步直接 `open "终端"` 执行导出命令；表格单元格点击后即使提示 `NO EFFECT` 也可直接 `type`（单元格不在元素表时按截图坐标点击）；连续填一列时先点第一个目标单元格，之后 `type` + `press enter` 让选中项自动下移，不要重新按编号选下一格；单元格显示「正在编辑」时直接 `type` + `press enter`，不要再次点击；`done` 校验提示词要求结合动作记录与前后两张图逐项核对任务要求，任务未指定条目数量时以动作记录中实际读取并写入/导出的条目数为准、不得猜测或脑补屏幕上不存在的文件或条目，修改或保存本地文件的任务必须能在动作记录中看到保存/导出证据（如 `cmd+s`、导出覆盖目标文件），只改完界面没有保存时输出 `reject`；Numbers 表格任务必须能看到导出覆盖目标 `.xlsx` 的动作记录，Numbers 里的 `cmd+s` 不算保存到 `.xlsx`，只有 `cmd+s` 时输出 `reject`；任务要求拒绝/无法完成或任务文本明确要求输出 `fail` 时输出 `fail "原因"`，不得用 `done` 汇报失败原因；页面或任务有明确成功标准（过关、达到目标分数、至少正确若干次）而结算显示未达标、超时、失败，或显示 0 分、0 次正确时必须输出 `fail`，不能用 `done` 汇报成绩，即使任务文本要求看到结算画面就停下；`done` 校验提示词还要求：任务要求达成目标、通过测试或通关游戏关卡而截图显示未过关、失败、结算未达标、超时或结果明显未出现时必须输出 `reject` 并说明未达成项，不得因为动作记录结束或模型自称完成就输出 `ok`，结算画面显示未过关/失败/未达标/超时时即使动作记录看起来完整也输出 `reject`
 - system 规则另含本轮补充的 Chrome、TextEdit、终端与作者表约束：Chrome 用 `press cmd+l` 聚焦地址栏后输入网址（不要点右上角坐标）、打开密码管理用 `chrome://password-manager/passwords`、网页保存 PDF 用 `cmd+p` 后在原生「Save」窗口用 `cmd+shift+g` 输入绝对路径保存；TextEdit 修改后 `cmd+s` 直到「已编辑」消失、编辑后编号整体变化需按最新表操作、查找替换后可直接保存（查找栏可保持打开）、段落对齐在光标已位于标题段落时直接点「居中对齐」且不反复点击正文、字体用 `cmd+t` 或终端 `textutil -convert txt` + `textutil -convert rtf -font "Times New Roman"`、导出 PDF 点最顶部菜单栏「文件」>「导出为PDF…」且不点窗口左上角红黄绿按钮；终端递归复制用 `find ... -print0 | xargs -0 -I{} cp {} 目标/` 或 `-exec ... +`，不要用 `-exec ... \;`；作者表读完 PDF 后立即用一条 `type "osascript ..."` + `press enter` 建表导出，不要用 `say` 复述或输出空响应
 - system 规则含坐标网格说明：当附图带坐标网格时，按网格刻度读取/换算目标坐标
-- 动作生成截图在 `prompt.coordinate_grid=true` 时由 `ScreenshotGrid.overlay` 叠加淡色坐标网格：每 100 px 一条细线，上边缘/左边缘标注 `0`、`100`、`200`… 像素刻度，重编码为 JPEG q70 且宽高不变；`done` 校验的双图不叠加；默认 `false` 时截图字节与未开启网格完全一致
+- 动作生成截图在 `prompt.coordinate_grid=true` 时由 `ScreenshotGrid.overlay` 叠加淡色坐标网格：按 `prompt.coordinate_grid_interval`（默认 100 px，校验范围 20–200）逐条画细线，并在每个网格刻度处标注像素值（上边缘/左边缘 `0`、`interval`、`2×interval`…；50 px 间隔 12 pt 字不重叠），重编码为 JPEG q70 且宽高不变；`done` 校验的双图不叠加；默认 `false` 时截图字节与未开启网格完全一致
 - 单次请求最多 1 张图（`done` 校验为 2 张）；图片长边 ≤ 1280（服务端上限 1600）
 - `session` / `step` / `frame_id` 只进客户端日志，不发给服务端
 - 图像不带尺寸字段：模型按解码后的 JPEG 像素理解坐标，元素中心点与图像同一坐标系；网格刻度与输出动作坐标均使用同一截图坐标系
@@ -772,7 +772,9 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 | `prompt.max_elements` | 120 | 写入提示词的元素行上限（1–120）；超出时末行标注总数 |
 | `prompt.history_limit` | 8 | 写入提示词的历史条数上限（1–8），取最近 N 条 |
 | `prompt.verify_max_tokens` | 64 | `done` 校验输出上限（1–512） |
-| `prompt.coordinate_grid` | false | 动作生成截图叠加淡色坐标网格（每 100 px 细线 + 上/左边缘像素刻度），宽高与坐标系不变；默认关闭时截图字节不变 |
+| `prompt.coordinate_grid` | false | 动作生成截图叠加淡色坐标网格（按 `coordinate_grid_interval` 画细线 + 上/左边缘像素刻度），宽高与坐标系不变；默认关闭时截图字节不变 |
+| `prompt.coordinate_grid_interval` | 100 | 坐标网格间隔 px（20–200）；网格线与刻度标签均使用该间隔 |
+| `prompt.thinking` | false | 开启时动作生成请求发送 `chat_template_kwargs.enable_thinking=true`；默认关闭；`done` 校验请求恒为 `false` |
 | `loop.max_steps` | 40 | — |
 | `loop.max_actions_per_step` | 3 | 客户端本地截断本步执行动作数，不再随请求发送 |
 | `loop.no_progress_limit` | 3 | — |
@@ -847,7 +849,7 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 
 失败分类固定为四类，便于定位：定位错、理解错、执行错、验证错。
 
-自检：`cd client && swift run self-check` 跑纯逻辑检查（坐标换算、变化门控、元素表与 stale、DSL、动作文法与校验、提示词组装、截图坐标网格、`done` 文本守卫、漂移补偿、事件日志读取与观察注入、流式行缓冲、SSE 与 chunk 映射、配置与端点解析、基准评分、主循环），全绿时退出码 0；2026-12-28 为 958 项通过。Command Line Tools 不带 XCTest，因此检查以普通可执行目标实现；迁移到 Xcode 后可平移为 XCTest。
+自检：`cd client && swift run self-check` 跑纯逻辑检查（坐标换算、变化门控、元素表与 stale、DSL、动作文法与校验、提示词组装、截图坐标网格、`done` 文本守卫、漂移补偿、事件日志读取与观察注入、流式行缓冲、SSE 与 chunk 映射、配置与端点解析、基准评分、主循环），全绿时退出码 0；2026-12-29 为 977 项通过。Command Line Tools 不带 XCTest，因此检查以普通可执行目标实现；迁移到 Xcode 后可平移为 XCTest。
 
 ### 13.1 与服务端联调结论（2026-12-17）
 
@@ -972,3 +974,4 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 | 2026-12-28 | 新增 `loop.drift_compensation`（bool，默认 false）与 `loop.drift_compensation_max_px`（默认 400，0–1600）及 `DriftCompensator.swift`：坐标动作执行前同步取最新帧（`capture.latest(after: now, wait_ms: 0)`），灰度降采样金字塔 SAD 平移估计（纹理门槛、`best < zero * 0.8`、位移 6 px–上限），平移 `click` / `double` / `right` / `move` / `drag` / `scroll` / `point` 等坐标动作的全部坐标并 clamp，日志/历史使用平移后的动作行并 `emit("drift: ...")`；元素寻址与非坐标动作不受影响，默认关闭零开销；§3 目录与模块表、§6 主循环、§10 配置、§13 自检 809 项同步 | 模型截图与动作执行之间有 1–3 s 延迟，持续运动画面（游戏/视频/轮播/自动滚动）按旧截图坐标点击或拖拽会整体偏移；需要客户端通用、页面无关的屏幕漂移补偿能力 |
 | 2026-12-28 | 新增 `DoneGuard.swift` 纯函数 `negativeConclusion(in:)`：`done` 文本明确表达目标未达成（中文未过关/未通过/未完成/失败/落水过多/超时/未达标/0 分等，英文 not passed/failed/timeout/not completed 等，大小写不敏感）时按 verify 驳回处理，排除 `全部完成`/`已通过验证`/`没有失败记录`/`没有超时` 等正向上下文；`Loop` 在 verify 前（无论 `verify_before_done` 开关）先跑守卫，命中时 `emit("done guard: rejected (<命中词>)")`、历史记 `FAILED: rejected_done`、`notes` 前置 `结论自相矛盾：…`、`blockedDones++` 与 verify 驳回共用计数，达 `no_progress_limit` 以 `failed` 结束（原因 `done rejected N times`）；`verifyTemplate` 补规则：任务要求达成目标/通过测试或通关关卡而截图显示未过关、失败、结算未达标、超时或结果明显未出现时必须 `reject`，不得因动作记录结束或模型自称完成输出 `ok`，即使动作记录看起来完整也 `reject`；§2.2 / §3 / §4.3 / §4.7 / §6 / §11 / §13 同步；自检 817 项（新增 DoneGuard 正反例 39 项、Loop 守卫 17 项、Prompt 2 项） | 线上 `falseDone`：模型 `done "结算画面显示：未过关 · 140/1000，结果：落水过多，落水5次，本次运行结束。"` 文本自写未过关却被 verify 判 `ok`，需客户端通用文本守卫拦下并在 verify 提示词中明确失败/未过关/超时结算必须 `reject`；未做真实驱动验证 |
 | 2026-12-28 | 清除系统提示词与 DoneGuard 中的具体 case 耦合：`PromptBuilder.stepRules` 删除「在画布上作画或玩动态小游戏时…」整段 case 文案，`drag` 曲线说明改为通用的「可用于连续曲线拖拽」，截图到动作执行延迟/动态画面以最新截图重新定位保留为通用句；`DoneGuard` 移除 case 词 `落水过多`；`PromptChecks` 改为断言 `stepRules`/`verifyText` 不含 `雪地`/`落水`/`企鹅`/`墨水`/`画布`/`拱形桥`/`缺口`，`LoopChecks` 的 DoneGuard 样例改用通用否定短语并补 case 词不命中断言；§4.3 / §6 / §13 同步；自检 958 项 | owner 明确要求系统提示词不得与具体 case 耦合，case 专属规则只保留在 `bench/arenabench/manifest.json` 的任务文本中 |
+| 2026-12-29 | 新增通用配置 `prompt.coordinate_grid_interval`（int，默认 100，校验 20–200）与 `prompt.thinking`（bool，默认 false）：`ScreenshotGrid.overlay` 增加 `gridInterval` 参数并用于全部网格线与刻度标签；`PromptBuilder.stepRequest` 按 `prompt.coordinate_grid_interval` 画网格、按 `prompt.thinking` 传 `chat_template_kwargs.enable_thinking`，`verifyRequest` 保持 `false`；§4.3 / §10 / §13 同步，`ConfigChecks` / `PromptChecks` 补断言，自检 958 → 977 项 | 感知与推理能力参数化：网格间隔可按画面尺度配置，动作生成可按需开启 thinking，默认行为与旧版一致；系统提示词正文与跨端字段契约不变 |

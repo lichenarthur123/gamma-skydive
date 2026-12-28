@@ -38,6 +38,8 @@ func configChecks() {
     check.expectEqual(c.prompt.historyLimit, 8, "prompt history_limit")
     check.expectEqual(c.prompt.verifyMaxTokens, 64, "prompt verify_max_tokens")
     check.expectEqual(c.prompt.coordinateGrid, false, "prompt coordinate_grid default off")
+    check.expectEqual(c.prompt.coordinateGridInterval, 100, "prompt coordinate_grid_interval default")
+    check.expectEqual(c.prompt.thinking, false, "prompt thinking default off")
     check.expectEqual(c.loop.maxSteps, 40, "max steps")
     check.expectEqual(c.loop.maxActionsPerStep, 3, "max actions")
     check.expect(c.loop.verifyBeforeDone, "verify before done")
@@ -132,6 +134,37 @@ func configChecks() {
     if let error = check.expectThrows("invalid prompt coordinate_grid",
                                       { try Config.decode(Data(#"{"prompt":{"coordinate_grid":"yes"}}"#.utf8)) }) {
         check.expect(error is ConfigError, "invalid prompt coordinate_grid error")
+    }
+    if let parsed = try? Config.decode(Data(
+        #"{"prompt":{"coordinate_grid":true,"coordinate_grid_interval":50,"thinking":true}}"#.utf8))
+    {
+        check.expectEqual(parsed.prompt.coordinateGridInterval, 50, "prompt coordinate_grid_interval override")
+        check.expectEqual(parsed.prompt.thinking, true, "prompt thinking override")
+        check.expectEqual(parsed.prompt.maxTokens, 512, "grid interval keeps prompt defaults")
+    } else {
+        check.expect(false, "coordinate_grid_interval config rejected")
+    }
+    if let parsed = try? Config.decode(Data(#"{"prompt":{}}"#.utf8)) {
+        check.expectEqual(parsed.prompt.coordinateGridInterval, 100, "prompt coordinate_grid_interval default kept")
+        check.expectEqual(parsed.prompt.thinking, false, "prompt thinking default kept")
+    } else {
+        check.expect(false, "empty prompt config rejected")
+    }
+    if let error = check.expectThrows("invalid prompt coordinate_grid_interval low",
+                                      { try Config.decode(Data(#"{"prompt":{"coordinate_grid_interval":5}}"#.utf8)) }) {
+        check.expectEqual(error as? ConfigError,
+                          ConfigError.invalidValue("prompt.coordinate_grid_interval"),
+                          "invalid prompt coordinate_grid_interval low error")
+    }
+    if let error = check.expectThrows("invalid prompt coordinate_grid_interval high",
+                                      { try Config.decode(Data(#"{"prompt":{"coordinate_grid_interval":500}}"#.utf8)) }) {
+        check.expectEqual(error as? ConfigError,
+                          ConfigError.invalidValue("prompt.coordinate_grid_interval"),
+                          "invalid prompt coordinate_grid_interval high error")
+    }
+    if let error = check.expectThrows("invalid prompt thinking",
+                                      { try Config.decode(Data(#"{"prompt":{"thinking":"yes"}}"#.utf8)) }) {
+        check.expect(error is ConfigError, "invalid prompt thinking error")
     }
 
     if let parsed = try? Config.decode(Data(
