@@ -223,6 +223,8 @@ public struct Config: Codable, Equatable, Sendable {
         public var historyLimit: Int = 8
         public var verifyMaxTokens: Int = 64
         public var coordinateGrid: Bool = false
+        public var coordinateGridInterval: Int = 100
+        public var thinking: Bool = false
 
         public init() {}
 
@@ -234,6 +236,8 @@ public struct Config: Codable, Equatable, Sendable {
             case historyLimit = "history_limit"
             case verifyMaxTokens = "verify_max_tokens"
             case coordinateGrid = "coordinate_grid"
+            case coordinateGridInterval = "coordinate_grid_interval"
+            case thinking
         }
 
         public init(from decoder: Decoder) throws {
@@ -246,6 +250,9 @@ public struct Config: Codable, Equatable, Sendable {
             historyLimit = try d.decodeIfPresent(Int.self, forKey: .historyLimit) ?? def.historyLimit
             verifyMaxTokens = try d.decodeIfPresent(Int.self, forKey: .verifyMaxTokens) ?? def.verifyMaxTokens
             coordinateGrid = try d.decodeIfPresent(Bool.self, forKey: .coordinateGrid) ?? def.coordinateGrid
+            coordinateGridInterval = try d.decodeIfPresent(Int.self, forKey: .coordinateGridInterval)
+                ?? def.coordinateGridInterval
+            thinking = try d.decodeIfPresent(Bool.self, forKey: .thinking) ?? def.thinking
         }
     }
 
@@ -373,7 +380,8 @@ public struct Config: Codable, Equatable, Sendable {
         "gate": ["stale_ms", "pointer_tolerance", "confirm", "max_clicks_per_sec"],
         "redact": ["apps"],
         "transport": ["endpoint", "base_url", "cloud", "connect_ms", "first_byte_ms", "timeout_ms", "retries"],
-        "prompt": ["temperature", "top_p", "max_tokens", "max_elements", "history_limit", "verify_max_tokens", "coordinate_grid"],
+        "prompt": ["temperature", "top_p", "max_tokens", "max_elements", "history_limit", "verify_max_tokens", "coordinate_grid",
+                   "coordinate_grid_interval", "thinking"],
         "loop": ["max_steps", "max_actions_per_step", "no_progress_limit", "verify_before_done",
                  "drift_compensation", "drift_compensation_max_px"],
         "log": ["dir", "retain_days"],
@@ -437,6 +445,9 @@ public struct Config: Codable, Equatable, Sendable {
         guard (1...8).contains(prompt.historyLimit) else { throw ConfigError.invalidValue("prompt.history_limit") }
         guard (1...512).contains(prompt.verifyMaxTokens) else {
             throw ConfigError.invalidValue("prompt.verify_max_tokens")
+        }
+        guard (20...200).contains(prompt.coordinateGridInterval) else {
+            throw ConfigError.invalidValue("prompt.coordinate_grid_interval")
         }
         guard (1...500).contains(loop.maxSteps) else { throw ConfigError.invalidValue("loop.max_steps") }
         guard (1...10).contains(loop.maxActionsPerStep) else { throw ConfigError.invalidValue("loop.max_actions_per_step") }

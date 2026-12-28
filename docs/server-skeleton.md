@@ -1,7 +1,7 @@
 # 服务端骨架（Server Skeleton）
 
 - 状态：骨架 / v0.5（服务端已降级为原始模型推理网关，提示词与校验迁客户端）
-- 最后更新：2026-12-28
+- 最后更新：2026-12-29
 - 范围：无状态模型网关的 API 契约、DGX Spark 上的模型服务、MacBook 直连网络、容量与可观测性
 - 权威性：本文档 §4 是**跨端 API 契约的权威来源**。客户端内部约定见 `docs/client-skeleton.md`；契约变更须两个文档同一提交内同步。
 
@@ -118,7 +118,7 @@ server/
 | `max_tokens` | int | 否 | 1–512；动作生成默认 512，校验默认 64 |
 | `stream` | bool | 否 | `true` 时按 SSE 转发 |
 | `stop` | string \| array | 否 | 原样转发；不要依赖它切分动作行 |
-| `chat_template_kwargs` | object | 否 | 关闭思考：`{"enable_thinking": false}` |
+| `chat_template_kwargs` | object | 否 | 透传给模型 chat template：默认关闭思考 `{"enable_thinking": false}`；客户端 `prompt.thinking=true` 时动作生成请求传 `true`，`done` 校验请求恒为 `false` |
 | `guided_grammar` | string | 否 | EBNF 文法；网关改写为上游 `structured_outputs.grammar` |
 | `stream_options` | object | 否 | 如 `{"include_usage": true}` |
 
@@ -258,7 +258,7 @@ data: [DONE]
 | `--kv-cache-dtype` | fp8 | 省内存，精度足够 |
 | `--enable-prefix-caching` | 开 | 命中 system + task 前缀 |
 | `--tokenizer-mode` | qwen4 | 与模型匹配 |
-| `--reasoning-parser` | qwen4 | 预留；客户端已通过 `enable_thinking=false` 关闭思考 |
+| `--reasoning-parser` | qwen4 | 预留；客户端默认通过 `enable_thinking=false` 关闭思考（`prompt.thinking` 可配） |
 | `--tool-call-parser` | qwen4 | 预留 |
 | `--compilation-config` | `{"cudagraph_mode":"FULL_AND_PIECEWISE"}` | 降低调度开销 |
 | `--speculative-config` | `{"method":"mtp","num_speculative_tokens":3}` | 投机解码，Spark 上的主要提速手段 |
@@ -273,10 +273,10 @@ data: [DONE]
 
 | 用途 | temperature | top_p | max_tokens | 思考 |
 |---|---|---|---|---|
-| 动作生成 | 0.1 | 0.9 | 512 | 关 |
+| 动作生成 | 0.1 | 0.9 | 512 | 默认关（`prompt.thinking` 可配，默认 `false`） |
 | `done` 校验 | 0 | 1.0 | 64 | 关 |
 
-参数由客户端在请求里显式传入，网关只透传；请求里必须带 `chat_template_kwargs: {"enable_thinking": false}`（以模型 chat template 字段名为准）。部署后用一次带图请求确认返回中没有思考段；思考 token 在 273 GB/s 的机器上会直接吃掉 TTFT，且可能把 `max_tokens` 耗尽导致 `content=null`。
+参数由客户端在请求里显式传入，网关只透传；动作生成请求默认带 `chat_template_kwargs: {"enable_thinking": false}`，客户端 `prompt.thinking=true` 时带 `enable_thinking=true`，`done` 校验请求恒带 `enable_thinking=false`（以模型 chat template 字段名为准）。部署后用一次带图请求确认默认配置下返回中没有思考段；思考 token 在 273 GB/s 的机器上会直接吃掉 TTFT，且可能把 `max_tokens` 耗尽导致 `content=null`。
 
 ### 5.4 前缀缓存布局
 
@@ -315,7 +315,7 @@ data: [DONE]
 | 视觉编码吃带宽 | 客户端降到长边 1024；细节用 `inspect` 裁剪 |
 | 客户端断连后生成未停 | 网关向 vLLM 发 abort，确认 `num_requests_running` 回落 |
 | 上游不认 `guided_grammar` | 网关改写为 `structured_outputs.grammar` 再发上游 |
-| 客户端漏传 `enable_thinking=false` | 模型输出思考段吃光 `max_tokens`；客户端负责显式关闭 |
+| 客户端漏传 `enable_thinking=false` | 默认配置下模型输出思考段会吃光 `max_tokens`；客户端默认显式关闭，仅 `prompt.thinking=true` 时动作生成开启 |
 | 并发超过 4 | 网关排队，等待超过 4 s 返回 429 `queue_full` |
 
 ## 6. 提示词装配（已迁客户端）
@@ -323,8 +323,8 @@ data: [DONE]
 服务端不再装配提示词。客户端在 `PromptBuilder`（`client/Sources/GammaSkydiveCore/Prompt.swift`）中构造 `messages`，经 `POST /v1/chat/completions` 发送：
 
 - `system`：固定规则、动作 DSL 语义、`caps`
-- `user`：`content` 数组 = 文本（任务 + `[elements]` + `[history]` + `[notes]`）+ 1 张 `image_url` 截图（data URL；客户端可在上传前按 `prompt.coordinate_grid=true` 叠加坐标网格，宽高与坐标系不变，服务端原样转发）；`[notes]` 可含客户端 arenabench 事件日志生成的观察注记（如 `观察：游戏事件：…`），服务端按普通文本原样转发
-- 请求参数：`temperature=0.1`、`top_p=0.9`、`max_tokens=512`、`stream=true`、`stream_options.include_usage=true`、`chat_template_kwargs.enable_thinking=false`、`guided_grammar=ActionsGrammar.ebnf`
+- `user`：`content` 数组 = 文本（任务 + `[elements]` + `[history]` + `[notes]`）+ 1 张 `image_url` 截图（data URL；客户端可在上传前按 `prompt.coordinate_grid=true` 与 `prompt.coordinate_grid_interval` 叠加坐标网格，宽高与坐标系不变，服务端原样转发）；`[notes]` 可含客户端 arenabench 事件日志生成的观察注记（如 `观察：游戏事件：…`），服务端按普通文本原样转发
+- 请求参数：`temperature=0.1`、`top_p=0.9`、`max_tokens=512`、`stream=true`、`stream_options.include_usage=true`、`chat_template_kwargs.enable_thinking=<prompt.thinking>`（默认 `false`；`done` 校验恒为 `false`）、`guided_grammar=ActionsGrammar.ebnf`
 
 字段定义、截断规则与请求示例见 `docs/client-skeleton.md` §4.3、§6。
 
@@ -428,7 +428,7 @@ data: [DONE]
 
 瓶颈是 273 GB/s 的内存带宽与视觉编码，不是算力。容量规划以**并发会话数**为单位，不以 QPS 为单位；同一会话天然串行（客户端保证）。
 
-成本控制手段：客户端将图像长边压到 1024、元素表 ≤ 120 行、history ≤ 8、关闭思考模式、prefix cache 命中率监控；`done` 校验按需触发。
+成本控制手段：客户端将图像长边压到 1024、元素表 ≤ 120 行、history ≤ 8、默认关闭思考模式（`prompt.thinking=false`）、prefix cache 命中率监控；`done` 校验按需触发。
 
 ## 12. 测试
 
@@ -588,7 +588,7 @@ WantedBy=multi-user.target
 | 10 | B | 重启 Spark | 地址与服务自动恢复，`/readyz` 5 分钟内通过 |
 | 11 | B | 端口暴露 | 从办公网无法访问 8000；8080 仅 `10.10.10.0/24` 可访问 |
 | 12 | B | 网关限制 | 请求体 > 4 MB 返回 413；图片 1601 px 返回 413 `image_too_large`；`max_tokens=513` 返回 400；未知字段返回 400；旧接口返回 404 |
-| 13 | B | 客户端联调 | `done` 校验返回 `reject` 时任务不结束；客户端发 `enable_thinking=false` 后无思考段 |
+| 13 | B | 客户端联调 | `done` 校验返回 `reject` 时任务不结束；默认配置下客户端发 `enable_thinking=false` 后无思考段 |
 
 阶段 A 通过即可认为“模型与推理链路可用”；阶段 B 才代表“服务端可交付”。
 
@@ -635,3 +635,4 @@ WantedBy=multi-user.target
 | 2026-12-28 | §6 注明客户端本地 `loop.drift_compensation` / `loop.drift_compensation_max_px` 配置（默认关闭）只在客户端执行坐标动作前做本地帧平移补偿，不改变跨端消息、图像与服务端 API 契约 | 客户端新增坐标动作执行前屏幕漂移补偿能力，需在两份骨架文档同步配置键与行为说明 |
 | 2026-12-28 | §7 同步客户端 `done` 文本守卫与加强后的校验提示词：命中否定结论时客户端在发校验请求前直接驳回（`FAILED: rejected_done`、notes 前置 `结论自相矛盾：…`、与 verify reject 共用 `blockedDones` 计数，达上限 `failed` 原因 `done rejected N times`）；校验提示词要求截图显示未过关/失败/结算未达标/超时或结果明显未出现时输出 `reject`，不得因动作记录结束或模型自称完成输出 `ok`；跨端 API 字段与请求结构不变 | 客户端新增 `DoneGuard.swift` 与 `Prompt.swift` 校验规则，服务端仍只透传请求，契约同步说明 `done` 校验前置守卫行为 |
 | 2026-12-28 | §7 同步客户端系统提示词与 `DoneGuard` 去 case 耦合：`stepRules` 删除具体 case 的画布/游戏文案，仅保留通用 `drag` 曲线能力与截图到动作延迟提醒；`DoneGuard` 命中词表移除 case 专属词 `落水过多`；跨端 API 字段、请求结构、系统提示词装配结构不变 | owner 要求系统提示词不得与具体 case 耦合，case 规则仅保留在 arenabench manifest 任务文本中 |
+| 2026-12-29 | §4.2 / §5.2 / §5.3 / §5.7 / §6 / §11 / §13.6 同步客户端新增 `prompt.thinking`（默认 `false`）与 `prompt.coordinate_grid_interval`（默认 100）：动作生成请求的 `chat_template_kwargs.enable_thinking` 跟随 `prompt.thinking`，`done` 校验请求恒为 `false`；动作生成截图坐标网格按 `coordinate_grid_interval` 绘制，服务端原样转发图片；跨端 API 字段、请求结构与白名单不变 | 客户端将感知与推理参数化，默认行为与旧版一致，服务端无需改动 |

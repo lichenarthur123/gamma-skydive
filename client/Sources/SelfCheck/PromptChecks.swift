@@ -152,6 +152,17 @@ func promptChecks() {
                                           prompt: Config.Prompt(), temperature: 0)
     check.expectEqual(retry.temperature, 0, "step request temperature override")
 
+    check.expectEqual(ScreenshotGrid.interval, 100, "screenshot grid default interval")
+    var thinkingPrompt = Config.Prompt()
+    thinkingPrompt.thinking = true
+    let thinkingRequest = PromptBuilder.stepRequest(task: "test", caps: caps, elements: elements,
+                                                    history: history, notes: "note", image: image,
+                                                    prompt: thinkingPrompt)
+    check.expectEqual(thinkingRequest.chatTemplateKwargs?.enableThinking, true,
+                      "step request thinking follows prompt config")
+    check.expectEqual(request.chatTemplateKwargs?.enableThinking, false,
+                      "step request thinking default off")
+
     if let sample = makeTestJPEG(width: 250, height: 180) {
         let offRequest = PromptBuilder.stepRequest(task: "test", caps: caps, elements: elements,
                                                    history: history, notes: "note", image: sample,
@@ -188,6 +199,15 @@ func promptChecks() {
         }
         check.expectNil(ScreenshotGrid.overlay(jpeg: Data([0xFF, 0xD8, 0x00])),
                         "coordinate grid rejects invalid jpeg")
+        if let fine = ScreenshotGrid.overlay(jpeg: sample, gridInterval: 50),
+           let size = jpegSize(fine)
+        {
+            check.expectEqual(size.width, 250, "coordinate grid 50 keeps image width")
+            check.expectEqual(size.height, 180, "coordinate grid 50 keeps image height")
+            check.expect(fine != sample, "coordinate grid 50 overlays image")
+        } else {
+            check.expect(false, "coordinate grid 50 output decodable jpeg")
+        }
     } else {
         check.expect(false, "test jpeg generation failed")
     }
