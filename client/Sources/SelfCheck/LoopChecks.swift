@@ -7,12 +7,15 @@ private final class FakeSource: FrameSource {
     var changedSince = true
     var stopped = false
     var marked: [Double] = []
+    /// Frames handed out by non-blocking `latest(after:waitMs: 0)` lookups.
+    var queued: [Frame] = []
     private var calls = 0
 
     init(frame: Frame) { self.frame = frame }
 
     func latest(after ts: Double, waitMs: Int) -> Frame? {
         calls += 1
+        if waitMs == 0, !queued.isEmpty { return queued.removeFirst() }
         var f = frame
         if changingHash { f.hash = "h\(calls)" }
         return f
@@ -782,6 +785,80 @@ func loopChecks() async {
                      "alternating repeat records a blocked result")
         check.expect(h.session.notes.contains("动作在两个操作之间交替重复"),
                      "alternating hint still reaches notes")
+    }
+
+    do {
+        guard let oldJPEG = driftTestJPEG(width: 640, height: 400, dx: 0, dy: 0),
+              let newJPEG = driftTestJPEG(width: 640, height: 400, dx: 24, dy: -12)
+        else {
+            check.expect(false, "drift loop fixture encoding failed")
+            return
+        }
+        func driftFrame(seq: UInt32, ts: Double, jpeg: Data, hash: String) -> Frame {
+            Frame(seq: seq, ts: ts, width: 640, height: 400,
+                  display: DisplayGeometry(id: 0, x: 0, y: 0, widthPt: 640, heightPt: 400, scale: 1),
+                  changedRect: [0, 0, 640, 400], heartbeat: false, jpeg: jpeg, hash: hash)
+        }
+        let oldFrame = driftFrame(seq: 1, ts: 1, jpeg: oldJPEG, hash: "old")
+        let freshFrame = driftFrame(seq: 2, ts: 2, jpeg: newJPEG, hash: "new")
+
+        let recorder = CapturingRecorder()
+        let h = makeLoop(actionEvents(["drag 100 200 300 250 400 320"]), recorder: recorder) {
+            $0.loop.maxSteps = 1
+            $0.loop.driftCompensation = true
+        }
+        var events: [String] = []
+        h.loop.onEvent = { events.append($0) }
+        h.source.frame = oldFrame
+        h.source.queued = [freshFrame]
+        _ = await h.loop.run(task: "test", session: h.session)
+        check.expectEqual(h.runner.actions.first?.line, "drag 124 188 324 238 424 308",
+                          "drift shifts all drag points before running")
+        check.expectEqual(recorder.records.first?.actions, ["drag 124 188 324 238 424 308"],
+                          "drift logs the shifted action line")
+        check.expect(events.contains { $0.hasPrefix("drift: dx=24 dy=-12 applied") },
+                     "drift applied event emitted")
+
+        let off = makeLoop(actionEvents(["drag 100 200 300 250 400 320"])) {
+            $0.loop.maxSteps = 1
+        }
+        var offEvents: [String] = []
+        off.loop.onEvent = { offEvents.append($0) }
+        off.source.frame = oldFrame
+        off.source.queued = [freshFrame]
+        _ = await off.loop.run(task: "test", session: off.session)
+        check.expectEqual(off.runner.actions.first?.line, "drag 100 200 300 250 400 320",
+                          "drift off keeps action unchanged")
+        check.expect(!offEvents.contains { $0.hasPrefix("drift:") }, "drift off emits no drift event")
+        check.expectEqual(off.source.queued.count, 1, "drift off skips the fresh frame lookup")
+
+        let press = makeLoop(actionEvents(["press a"])) {
+            $0.loop.maxSteps = 1
+            $0.loop.driftCompensation = true
+        }
+        var pressEvents: [String] = []
+        press.loop.onEvent = { pressEvents.append($0) }
+        press.source.frame = oldFrame
+        press.source.queued = [freshFrame]
+        _ = await press.loop.run(task: "test", session: press.session)
+        check.expectEqual(press.runner.actions.first?.line, "press a",
+                          "drift leaves non-coordinate action unchanged")
+        check.expect(!pressEvents.contains { $0.hasPrefix("drift:") },
+                     "drift non-coordinate action skips compensation")
+
+        let element = makeLoop(actionEvents(["click #1"]), elements: [testElement(1)]) {
+            $0.loop.maxSteps = 1
+            $0.loop.driftCompensation = true
+        }
+        var elementEvents: [String] = []
+        element.loop.onEvent = { elementEvents.append($0) }
+        element.source.frame = oldFrame
+        element.source.queued = [freshFrame]
+        _ = await element.loop.run(task: "test", session: element.session)
+        check.expectEqual(element.runner.actions.first?.line, "click #1 left 1",
+                          "drift leaves element target unchanged")
+        check.expect(!elementEvents.contains { $0.hasPrefix("drift:") },
+                     "drift element target skips compensation")
     }
 
     do {
