@@ -23,7 +23,12 @@ func configChecks() {
     check.expectEqual(c.gate.staleMS, 1500, "stale_ms")
     check.expectEqual(c.gate.pointerTolerance, "standard", "pointer tolerance")
     check.expectEqual(c.gate.maxClicksPerSec, 4, "clicks per sec")
+    check.expectEqual(c.transport.endpoint, "local", "default endpoint")
     check.expectEqual(c.transport.baseURL, "http://10.10.10.1:8080", "base url")
+    check.expectEqual(c.transport.cloud.baseURL,
+                      "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1",
+                      "cloud default base url")
+    check.expectEqual(c.transport.cloud.model, "qwen4-35b-a3b", "cloud default model")
     check.expectEqual(c.transport.timeoutMS, 30000, "timeout")
     check.expectEqual(c.transport.retries, 3, "retries")
     check.expectEqual(c.prompt.temperature, 0.1, "prompt temperature")
@@ -115,6 +120,140 @@ func configChecks() {
         check.expectEqual(error as? ConfigError, ConfigError.invalidValue("prompt.top_p"),
                           "invalid prompt top_p error")
     }
+
+    let cloudJSON = Data(#"""
+    {"transport":{"endpoint":"cloud","cloud":{"base_url":"https://example.test/compatible-mode/v1/","model":"custom-model"}}}
+    """#.utf8)
+    if let cloud = try? Config.decode(cloudJSON) {
+        check.expectEqual(cloud.transport.endpoint, "cloud", "cloud endpoint decode")
+        check.expectEqual(cloud.transport.cloud.baseURL, "https://example.test/compatible-mode/v1/",
+                          "cloud base_url decode")
+        check.expectEqual(cloud.transport.cloud.model, "custom-model", "cloud model decode")
+        check.expectEqual(cloud.transport.baseURL, "http://10.10.10.1:8080", "local base_url kept")
+    } else {
+        check.expect(false, "cloud config rejected")
+    }
+    if let error = check.expectThrows("unknown cloud key",
+                                      { try Config.decode(Data(#"{"transport":{"cloud":{"region":"x"}}}"#.utf8)) }) {
+        check.expectEqual(error as? ConfigError, ConfigError.unknownKey("transport.cloud.region"),
+                          "unknown cloud key error")
+    }
+    if let error = check.expectThrows("invalid endpoint",
+                                      { try Config.decode(Data(#"{"transport":{"endpoint":"remote"}}"#.utf8)) }) {
+        check.expectEqual(error as? ConfigError, ConfigError.invalidValue("transport.endpoint"),
+                          "invalid endpoint error")
+    }
+    if let error = check.expectThrows("invalid cloud url",
+                                      { try Config.decode(Data(#"{"transport":{"cloud":{"base_url":"ftp://example.test/v1"}}}"#.utf8)) }) {
+        check.expectEqual(error as? ConfigError, ConfigError.invalidValue("transport.cloud.base_url"),
+                          "invalid cloud url error")
+    }
+    if let error = check.expectThrows("malformed cloud url",
+                                      { try Config.decode(Data(#"{"transport":{"cloud":{"base_url":"not a url"}}}"#.utf8)) }) {
+        check.expectEqual(error as? ConfigError, ConfigError.invalidValue("transport.cloud.base_url"),
+                          "malformed cloud url error")
+    }
+    if let error = check.expectThrows("empty cloud model",
+                                      { try Config.decode(Data(#"{"transport":{"cloud":{"model":"  "}}}"#.utf8)) }) {
+        check.expectEqual(error as? ConfigError, ConfigError.invalidValue("transport.cloud.model"),
+                          "empty cloud model error")
+    }
+
+    let localEnv = ["GAMMA_SKYDIVE_TOKEN": "tok"]
+    if let endpoint = try? c.resolveEndpoint(environment: localEnv) {
+        check.expectEqual(endpoint.kind, .local, "local kind")
+        check.expect(endpoint.providesHealthProbes, "local health probes")
+        check.expectEqual(endpoint.authorizationHeaderValue(), "Bearer tok", "local auth header")
+        check.expectEqual(endpoint.model, nil, "local model omitted")
+        check.expectEqual((try? endpoint.chatCompletionsURL())?.absoluteString,
+                          "http://10.10.10.1:8080/v1/chat/completions", "local chat url unchanged")
+        check.expectEqual((try? endpoint.probeURL(path: "/healthz"))?.absoluteString,
+                          "http://10.10.10.1:8080/healthz", "local healthz url unchanged")
+        check.expectEqual((try? endpoint.probeURL(path: "/readyz"))?.absoluteString,
+                          "http://10.10.10.1:8080/readyz", "local readyz url unchanged")
+        let prepared = endpoint.prepare(ChatRequest(messages: [.user(text: "hi")], stream: true))
+        check.expectNil(prepared.model, "local request model nil")
+        if let data = try? JSONEncoder().encode(prepared),
+           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        {
+            check.expectNil(object["model"], "local request body omits model")
+            check.expect(object["messages"] != nil, "local request body keeps messages")
+        } else {
+            check.expect(false, "local request not JSON encodable")
+        }
+    } else {
+        check.expect(false, "local endpoint resolution failed")
+    }
+    if let endpoint = try? c.resolveEndpoint(environment: [:]) {
+        check.expectNil(endpoint.authorizationHeaderValue(), "local missing token no auth header")
+    } else {
+        check.expect(false, "local endpoint without token failed")
+    }
+
+    if let cloud = try? Config.decode(cloudJSON),
+       let endpoint = try? cloud.resolveEndpoint(environment: ["GAMMA_SKYDIVE_CLOUD_API_KEY": "k"])
+    {
+        check.expectEqual(endpoint.kind, .cloud, "cloud kind")
+        check.expectEqual(endpoint.baseURL, "https://example.test/compatible-mode/v1", "cloud base trimmed")
+        check.expectEqual(endpoint.model, "custom-model", "cloud endpoint model")
+        check.expectEqual(endpoint.authorizationHeaderValue(), "Bearer k", "cloud auth header")
+        check.expect(!endpoint.providesHealthProbes, "cloud has no health probes")
+        check.expectEqual((try? endpoint.chatCompletionsURL())?.absoluteString,
+                          "https://example.test/compatible-mode/v1/chat/completions",
+                          "cloud chat url trailing slash")
+        _ = check.expectThrows("cloud probe url rejected",
+                           { try endpoint.probeURL(path: "/healthz") })
+        let prepared = endpoint.prepare(ChatRequest(messages: [.user(text: "hi")], stream: true,
+                                                    guidedGrammar: "root ::= \"ok\""))
+        check.expectEqual(prepared.model, "custom-model", "cloud request model set")
+        if let data = try? JSONEncoder().encode(prepared),
+           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        {
+            check.expectEqual(object["model"] as? String, "custom-model", "cloud request body has model")
+            check.expectEqual(object["guided_grammar"] as? String, "root ::= \"ok\"",
+                              "cloud request body keeps guided_grammar")
+            check.expectEqual(object["stream"] as? Bool, true, "cloud request body keeps stream")
+        } else {
+            check.expect(false, "cloud request not JSON encodable")
+        }
+    } else {
+        check.expect(false, "cloud endpoint resolution failed")
+    }
+
+    var defaultCloud = Config()
+    defaultCloud.transport.endpoint = "cloud"
+    check.expectEqual((try? defaultCloud.resolveEndpoint(environment: ["GAMMA_SKYDIVE_CLOUD_API_KEY": "k"])
+        .chatCompletionsURL())?.absoluteString,
+                      "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1/chat/completions",
+                      "cloud default url")
+    if let error = check.expectThrows("cloud missing key",
+                                      { try cloudConfigOrEmpty.resolveEndpoint(environment: [:]) })
+    {
+        check.expectEqual(error as? EndpointResolutionError,
+                          EndpointResolutionError.missingCloudAPIKey("GAMMA_SKYDIVE_CLOUD_API_KEY"),
+                          "cloud missing key error")
+    }
+    if let error = check.expectThrows("cloud empty key",
+                                      { try cloudConfigOrEmpty.resolveEndpoint(
+                                          environment: ["GAMMA_SKYDIVE_CLOUD_API_KEY": "  "]) })
+    {
+        check.expectEqual(error as? EndpointResolutionError,
+                          EndpointResolutionError.missingCloudAPIKey("GAMMA_SKYDIVE_CLOUD_API_KEY"),
+                          "cloud empty key error")
+    }
+    if let endpoint = try? cloudConfigOrEmpty.resolveEndpoint(
+        environment: ["GAMMA_SKYDIVE_CLOUD_API_KEY": "  "], requireCloudAPIKey: false)
+    {
+        check.expectNil(endpoint.token, "cloud missing key allowed for config check")
+    } else {
+        check.expect(false, "cloud optional key resolution failed")
+    }
+}
+
+private var cloudConfigOrEmpty: Config {
+    var cfg = Config()
+    cfg.transport.endpoint = "cloud"
+    return cfg
 }
 
 private extension Checks {

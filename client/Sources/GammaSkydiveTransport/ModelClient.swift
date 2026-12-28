@@ -17,19 +17,21 @@ public enum TransportError: Error, CustomStringConvertible {
     }
 }
 
-/// HTTP + SSE client for the raw model gateway `POST /v1/chat/completions`.
+/// HTTP + SSE client for `POST /v1/chat/completions` on the local gateway or
+/// an OpenAI-compatible cloud endpoint selected by `transport.endpoint`.
 public final class ModelClient: ModelTransport {
-    private let baseURL: URL
-    private let token: String?
+    public let endpoint: ResolvedEndpoint
     private let config: Config.Transport
     private let session: URLSession
     private let lock = NSLock()
     private var current: Task<Void, Never>?
 
-    public init(baseURL: String, token: String?, config: Config.Transport) throws {
-        guard let url = URL(string: baseURL) else { throw TransportError.invalidBaseURL(baseURL) }
-        self.baseURL = url
-        self.token = token
+    public init(endpoint: ResolvedEndpoint, config: Config.Transport) throws {
+        _ = try endpoint.chatCompletionsURL()
+        if endpoint.providesHealthProbes {
+            _ = try endpoint.probeURL(path: "/healthz")
+        }
+        self.endpoint = endpoint
         self.config = config
 
         let cfg = URLSessionConfiguration.ephemeral
@@ -38,6 +40,19 @@ public final class ModelClient: ModelTransport {
         cfg.waitsForConnectivity = false
         cfg.httpShouldUsePipelining = true
         session = URLSession(configuration: cfg)
+    }
+
+    public convenience init(config: Config,
+                            environment: [String: String] = ProcessInfo.processInfo.environment) throws
+    {
+        let endpoint = try config.resolveEndpoint(environment: environment)
+        try self.init(endpoint: endpoint, config: config.transport)
+    }
+
+    public convenience init(baseURL: String, token: String?, config: Config.Transport) throws {
+        let endpoint = ResolvedEndpoint(kind: .local, baseURL: baseURL,
+                                        token: (token?.isEmpty == false) ? token : nil)
+        try self.init(endpoint: endpoint, config: config)
     }
 
     public func stream(_ request: ChatRequest) -> AsyncThrowingStream<CompletionEvent, Error> {
@@ -71,14 +86,14 @@ public final class ModelClient: ModelTransport {
 
     public func complete(_ request: ChatRequest) async throws -> CompletionResult {
         var attempt = 0
-        var payload = request
+        var payload = endpoint.prepare(request)
         var timeoutRetried = false
 
         while true {
             if Task.isCancelled { throw CancellationError() }
             do {
                 let body = try JSONEncoder().encode(payload)
-                let urlRequest = try makeRequest(path: "/v1/chat/completions", body: body,
+                let urlRequest = try makeRequest(url: try endpoint.chatCompletionsURL(), body: body,
                                                  accept: "application/json")
                 let (data, response) = try await session.data(for: urlRequest)
                 guard let http = response as? HTTPURLResponse else {
@@ -121,18 +136,24 @@ public final class ModelClient: ModelTransport {
     }
 
     public func health() async -> (status: Int, body: String) {
-        await get(path: "/healthz")
+        guard endpoint.providesHealthProbes else {
+            return (0, "healthz skipped: cloud endpoint has no /healthz")
+        }
+        return await get(path: "/healthz")
     }
 
     public func ready() async -> (status: Int, body: String) {
-        await get(path: "/readyz")
+        guard endpoint.providesHealthProbes else {
+            return (0, "readyz skipped: cloud endpoint has no /readyz")
+        }
+        return await get(path: "/readyz")
     }
 
     private func runStream(_ request: ChatRequest,
                            continuation: AsyncThrowingStream<CompletionEvent, Error>.Continuation) async throws
     {
         var attempt = 0
-        var payload = request
+        var payload = endpoint.prepare(request)
         var timeoutRetried = false
         var emittedContent = false
 
@@ -140,7 +161,7 @@ public final class ModelClient: ModelTransport {
             if Task.isCancelled { return }
             do {
                 let body = try JSONEncoder().encode(payload)
-                let urlRequest = try makeRequest(path: "/v1/chat/completions", body: body,
+                let urlRequest = try makeRequest(url: try endpoint.chatCompletionsURL(), body: body,
                                                  accept: "text/event-stream")
                 let (bytes, response) = try await session.bytes(for: urlRequest)
                 guard let http = response as? HTTPURLResponse else {
@@ -229,7 +250,8 @@ public final class ModelClient: ModelTransport {
 
     private func get(path: String) async -> (Int, String) {
         do {
-            var request = try makeRequest(path: path, body: nil, accept: "application/json")
+            let url = try endpoint.probeURL(path: path)
+            var request = try makeRequest(url: url, body: nil, accept: "application/json")
             request.httpMethod = "GET"
             let (data, response) = try await session.data(for: request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -239,15 +261,12 @@ public final class ModelClient: ModelTransport {
         }
     }
 
-    private func makeRequest(path: String, body: Data?, accept: String) throws -> URLRequest {
-        guard let url = URL(string: path, relativeTo: baseURL) else {
-            throw TransportError.invalidBaseURL(baseURL.absoluteString + path)
-        }
+    private func makeRequest(url: URL, body: Data?, accept: String) throws -> URLRequest {
         var request = URLRequest(url: url)
         request.httpMethod = body == nil ? "GET" : "POST"
         request.timeoutInterval = Double(config.timeoutMS) / 1000
-        if let token, !token.isEmpty {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let authorization = endpoint.authorizationHeaderValue() {
+            request.setValue(authorization, forHTTPHeaderField: "Authorization")
         }
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(accept, forHTTPHeaderField: "Accept")

@@ -62,7 +62,6 @@ enum FullBenchRunner {
             return 2
         }
 
-        let token = ProcessInfo.processInfo.environment["GAMMA_SKYDIVE_TOKEN"]
         let clock = SessionClock()
         let capturer = ScreenCapturer(config: cfg, clock: clock)
         let elements = AXElementSource(options: cfg.ax)
@@ -71,19 +70,23 @@ enum FullBenchRunner {
 
         let client: ModelClient
         do {
-            client = try ModelClient(baseURL: cfg.transport.baseURL, token: token, config: cfg.transport)
+            client = try ModelClient(config: cfg)
         } catch {
             Command.err("transport error: \(error)")
             return 1
         }
 
-        // A model worker that is still warming up answers nothing, and every
-        // case would end as no_progress instead of a real measurement.
-        let readiness = await client.ready()
-        if readiness.status != 200 || !readiness.body.contains("\"status\":\"ready\"") {
-            let detail = String(readiness.body.prefix(200))
-            Command.err("server not ready (\(readiness.status)): \(detail)")
-            return 2
+        if client.endpoint.isCloud {
+            log("endpoint cloud (\(client.endpoint.baseURL), model \(client.endpoint.model ?? ""))")
+        } else {
+            // A model worker that is still warming up answers nothing, and every
+            // case would end as no_progress instead of a real measurement.
+            let readiness = await client.ready()
+            if readiness.status != 200 || !readiness.body.contains("\"status\":\"ready\"") {
+                let detail = String(readiness.body.prefix(200))
+                Command.err("server not ready (\(readiness.status)): \(detail)")
+                return 2
+            }
         }
 
         do {
