@@ -51,11 +51,13 @@ private final class StepContext {
     var results: [ActionResult] = []
     var executedLines: [String] = []
     var executedIntents: [String] = []
+    var attemptedIntents: [String] = []
     var sessionActions: [String]
     var executedAny = false
     var actionIndex = 0
     var sawValidLine = false
-    var sawNonSayAction = false
+    var sawMeaningfulAction = false
+    var sawNeutralAction = false
     var stopActions = false
     var pendingDone: Action?
     var terminalFail: Action?
@@ -148,17 +150,25 @@ public final class Loop {
 
     private var clicks: [Double] = []
 
+    private struct RepeatGuardState {
+        var lastSignature = ""
+        var lastIntents: [String] = []
+        var prevSignature = ""
+        var prevIntents: [String] = []
+        var sameCount = 0
+        var cycleCount = 0
+    }
+
+    private var repeats = RepeatGuardState()
+
     public init(deps: Deps) {
         self.deps = deps
     }
 
     public func run(task: String, session: SessionState) async -> TaskResult {
         session.set(status: .running)
+        repeats = RepeatGuardState()
         var lastActionTS: Double = -1
-        var lastSignature = ""
-        var sameCount = 0
-        var prevSignature = ""
-        var cycleCount = 0
         let navigationHint = "可用键盘路径：cmd+↑ 回上一层文件夹，cmd+shift+g 输入路径前往，cmd+a 全选，cmd+c / cmd+v 复制粘贴。"
         var navigationHinted = false
         var silentSteps = 0
@@ -167,6 +177,7 @@ public final class Loop {
         var blockedDones = 0
         var noEffectSteps = 0
         var lastNoEffectSignature = ""
+        var neutralSteps = 0
 
         for step in 0..<deps.config.loop.maxSteps {
             if session.status == .stopping { return TaskResult(outcome: .stopped, steps: step, reason: "stopped") }
@@ -410,58 +421,81 @@ public final class Loop {
                 }
             }
 
-            if ctx.sawNonSayAction {
+            let limit = deps.config.loop.noProgressLimit
+            if ctx.sawMeaningfulAction {
                 silentSteps = 0
+                neutralSteps = 0
+            } else if ctx.sawNeutralAction {
+                neutralSteps += 1
             } else {
                 silentSteps += 1
             }
-            if silentSteps >= deps.config.loop.noProgressLimit {
+            if silentSteps >= limit {
                 emit("no_progress: model returned no actions")
                 session.set(status: .failed)
                 return TaskResult(outcome: .noProgress, steps: step + 1, reason: "model returned no actions")
             }
-            if !ctx.sawNonSayAction, step + 1 < deps.config.loop.maxSteps {
+            if !ctx.sawMeaningfulAction, !ctx.sawNeutralAction, step + 1 < deps.config.loop.maxSteps {
                 prepend("上一步只输出了说明（say）或没有有效动作，界面没有变化。下一步必须直接输出一个界面动作（如 click #N、type \"内容\"、press enter），不要只输出 say 或计划。",
                         to: session)
                 emit("hint: interface action required")
+            }
+            if neutralSteps == limit {
+                prepend("已重复 \(neutralSteps) 次只执行不改变画面的动作（wait / point / move / focus）且界面没有进展：禁止原样重发，下一步必须执行界面操作动作（如 click #N、type \"内容\"、press enter）。",
+                        to: session)
+                emit("repeat note: \(neutralSteps)x neutral action")
+            }
+            if neutralSteps >= limit * 2 {
+                emit("no_progress: repeated actions")
+                session.set(status: .failed)
+                return TaskResult(outcome: .noProgress, steps: step + 1, reason: "repeated actions")
             }
 
             // Repeats are judged on the intent, not the literal line: element
             // numbers and coordinates are renumbered every frame, so the same
             // attempt at "type into the Name field" would otherwise look new
-            // on every step and the guard would never fire.
-            let signature = ctx.executedIntents.joined(separator: "|")
-            if signature.isEmpty {
-                sameCount = 0
-                lastSignature = ""
-                prevSignature = ""
-                cycleCount = 0
-            } else if signature == lastSignature {
-                sameCount += 1
-            } else {
-                if !lastSignature.isEmpty, signature == prevSignature {
-                    cycleCount += 1
+            // on every step and the guard would never fire. Screen-neutral
+            // actions (wait/say/point/move/focus) are left out of the
+            // signature so they cannot break a repeated intent streak or
+            // count as progress.
+            let intents = ctx.attemptedIntents
+            let signature = intents.joined(separator: "|")
+            if !signature.isEmpty {
+                if signature == repeats.lastSignature {
+                    repeats.sameCount += 1
+                    repeats.lastIntents = intents
                 } else {
-                    cycleCount = 0
+                    if !repeats.lastSignature.isEmpty, signature == repeats.prevSignature {
+                        repeats.cycleCount += 1
+                    } else {
+                        repeats.cycleCount = 0
+                    }
+                    repeats.prevSignature = repeats.lastSignature
+                    repeats.prevIntents = repeats.lastIntents
+                    repeats.sameCount = 1
+                    repeats.lastSignature = signature
+                    repeats.lastIntents = intents
                 }
-                prevSignature = lastSignature
-                sameCount = 1
-                lastSignature = signature
-            }
-            if sameCount == deps.config.loop.noProgressLimit {
-                let hint = "同一组动作已连续 \(sameCount) 次重复且界面没有进展：换一种做法；导航可用键盘，cmd+↑ 回上一层，cmd+shift+g 前往文件夹。"
-                prepend(hint, to: session)
-                emit("repeat note: \(sameCount)x \(signature)")
-            }
-            if cycleCount == deps.config.loop.noProgressLimit {
-                prepend("动作在两个操作之间交替重复且界面没有进展：停止反复点击或检查已完成的界面。若任务要求的操作已经完成，下一步直接执行保存或导出（例如 open \"终端\" 运行导出命令）或输出 done；否则换一种完全不同的做法。",
-                        to: session)
-                emit("hint: alternating actions")
-            }
-            if sameCount >= deps.config.loop.noProgressLimit * 2 {
-                emit("no_progress: repeated actions")
-                session.set(status: .failed)
-                return TaskResult(outcome: .noProgress, steps: step + 1, reason: "repeated actions")
+                if repeats.sameCount == limit {
+                    let hint = "同一组动作已连续 \(repeats.sameCount) 次重复且界面没有进展：禁止原样重发，必须改变做法、改变坐标或先用 press z 撤销后重试；导航可用键盘，cmd+↑ 回上一层，cmd+shift+g 前往文件夹。"
+                    prepend(hint, to: session)
+                    emit("repeat note: \(repeats.sameCount)x \(signature)")
+                }
+                if repeats.cycleCount == limit {
+                    prepend("动作在两个操作之间交替重复且界面没有进展：停止反复点击或检查已完成的界面。若任务要求的操作已经完成，下一步直接执行保存或导出（例如 open \"终端\" 运行导出命令）或输出 done；否则换一种完全不同的做法。禁止原样重发。",
+                            to: session)
+                    emit("hint: alternating actions")
+                }
+                if repeats.sameCount >= limit * 2 {
+                    emit("no_progress: repeated actions")
+                    session.set(status: .failed)
+                    return TaskResult(outcome: .noProgress, steps: step + 1, reason: "repeated actions")
+                }
+                if repeats.cycleCount >= limit * 2 {
+                    emit("no_progress: alternating repeated actions")
+                    session.set(status: .failed)
+                    return TaskResult(outcome: .noProgress, steps: step + 1, reason: "alternating repeated actions")
+                }
             }
 
             if !navigationHinted, step + 1 >= max(2, deps.config.loop.maxSteps / 2) {
@@ -492,7 +526,11 @@ public final class Loop {
             return .proceed
         }
         ctx.sawValidLine = true
-        if action.verb != .say { ctx.sawNonSayAction = true }
+        if action.verb == .done || action.verb == .fail || action.changesScreen {
+            ctx.sawMeaningfulAction = true
+        } else if action.verb != .say {
+            ctx.sawNeutralAction = true
+        }
         if let n = action.elementNumber, ctx.table.resolve(n) == nil {
             emit("stale_target: #\(n)")
             ctx.session.append(history: HistoryItem(a: action.line, r: "FAILED: stale_target"))
@@ -511,6 +549,29 @@ public final class Loop {
         if !ctx.session.isCurrent(ctx.token) || ctx.session.status == .stopping {
             deps.transport.cancel()
             return .finish(TaskResult(outcome: .stopped, steps: ctx.step, reason: "stopped"))
+        }
+        let intent = guardIntent(action, table: ctx.table) ?? ""
+        if !intent.isEmpty {
+            let limit = deps.config.loop.noProgressLimit
+            let slot = ctx.attemptedIntents.count
+            let repeatingSame = repeats.sameCount >= limit
+                && slot < repeats.lastIntents.count && repeats.lastIntents[slot] == intent
+            let repeatingCycle = repeats.cycleCount >= limit
+                && slot < repeats.prevIntents.count && repeats.prevIntents[slot] == intent
+            if repeatingSame || repeatingCycle {
+                ctx.attemptedIntents.append(intent)
+                let count = repeatingSame ? repeats.sameCount + 1 : repeats.cycleCount + 1
+                let detail = repeatingSame
+                    ? "duplicate action repeated \(count)x"
+                    : "duplicate action alternating between two steps (\(count)x)"
+                ctx.session.append(history: HistoryItem(a: historyAction(action, table: ctx.table),
+                                                        r: "BLOCKED: \(detail)"))
+                prepend("重复动作已被拒绝执行：禁止原样重发，下一步必须换动作、换坐标或先撤销。",
+                        to: ctx.session)
+                emit("blocked: \(detail) \(intent)")
+                ctx.stopActions = true
+                return .stopStream
+            }
         }
         let gate = makeGate(table: ctx.table, frame: ctx.frame, executed: ctx.actionIndex)
         switch SafetyGate.check(action, gate) {
@@ -579,7 +640,10 @@ public final class Loop {
             if action.verb == .scroll { ctx.stepScrolls += 1 } else { ctx.stepOtherScreenVerbs += 1 }
         }
         ctx.executedLines.append(action.line)
-        ctx.executedIntents.append(intentSignature(action, table: ctx.table))
+        if !intent.isEmpty {
+            ctx.executedIntents.append(intent)
+            ctx.attemptedIntents.append(intent)
+        }
         ctx.sessionActions.append(action.line)
         ctx.actionIndex += 1
         let now = deps.clock.now()
@@ -662,6 +726,20 @@ public final class Loop {
             let y = Int((e.center.dropFirst().first ?? 0).rounded())
             return "\(e.role)|\(e.label)|\(e.value)|\(x),\(y)"
         }.joined(separator: "\n")
+    }
+
+    /// Screen-neutral actions are left out of repeat tracking so a wait,
+    /// point or move inserted between attempts cannot reset a repeated streak.
+    private func guardIntent(_ action: Action, table: ElementTable) -> String? {
+        switch action.verb {
+        case .done, .fail:
+            return nil
+        default:
+            break
+        }
+        guard action.changesScreen else { return nil }
+        let signature = intentSignature(action, table: table)
+        return signature.isEmpty ? nil : signature
     }
 
     /// Coarse identity of an attempt: verb, the element's role and label, keys

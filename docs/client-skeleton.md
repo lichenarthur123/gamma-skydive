@@ -369,9 +369,9 @@ ElementTable { id: string, frame_id: string, built_ts: int, elements: [Element] 
 |---|---|
 | `id` | 会话 ID |
 | `task` | 原始任务文本 |
-| `notes` | 会话笔记，≤ 800 字符；模型输出 `say "..."` 时整体更新为文本；客户端在检测到重复无效动作、两步交替重复、当步只有 `say`、点到不可用元素、前台窗口变化或 `done` 校验驳回时，会在开头前置一条操作提示（含 `验证驳回：<原因>`、`当前窗口：<title>`、键盘路径、下一步须输出界面动作与收尾/导出提醒） |
+| `notes` | 会话笔记，≤ 800 字符；模型输出 `say "..."` 时整体更新为文本；客户端在检测到重复无效动作（含被拒绝的重复动作）、两步交替重复、纯 `wait` / `point` / `move` / `focus` 空转、当步只有 `say`、点到不可用元素、前台窗口变化或 `done` 校验驳回时，会在开头前置一条操作提示（含 `验证驳回：<原因>`、`当前窗口：<title>`、键盘路径、禁止原样重发、下一步须输出界面动作与收尾/导出提醒） |
 | `step` | 当前步数 |
-| `history` | 最近 8 步的 `(a, r)` 文本：`a` 为动作原文加元素语义（如 `click #1 [button "保存" @820,78]`）；`r` 固定为 `ok` / `FAILED: <原因>`（含 `verify_failed`、`stream_error`）/ `DENIED: <规则>` / `DECLINED` / `parse_error: <细节>`，动作后屏幕无变化时追加 `NO EFFECT: screen did not change` |
+| `history` | 最近 8 步的 `(a, r)` 文本：`a` 为动作原文加元素语义（如 `click #1 [button "保存" @820,78]`）；`r` 固定为 `ok` / `FAILED: <原因>`（含 `verify_failed`、`stream_error`）/ `DENIED: <规则>` / `DECLINED` / `parse_error: <细节>` / `BLOCKED: duplicate action ...`（重复守卫拒绝执行），动作后屏幕无变化时追加 `NO EFFECT: screen did not change` |
 | `input_lock` | 是否持有输入锁 |
 | `paused` | 暂停原因：`user_input` / `manual` / `sensitive_app` / `screen_locked` |
 | `status` | `idle` / `running` / `waiting_confirm` / `paused` / `stopping` / `done` / `failed` |
@@ -499,6 +499,7 @@ def handle_line(line):
     action = dsl.parse(line)                     # 失败 → history: parse_error
     if unknown element -> history FAILED: stale_target; stop stream
     if invalid caps/bounds -> history FAILED: <why>; continue
+    if duplicate action beyond repeat limit -> history BLOCKED: duplicate action ...; stop stream
     safety gate -> Deny/Confirm（Confirm 等待用户）
     if action is done -> pending_done; stop stream（不执行）
     if paused -> 等恢复；放弃本步剩余动作
@@ -531,10 +532,10 @@ def handle_line(line):
 - 流内 `error` chunk 或传输异常：`emit("stream error: ...")`，历史追加 `{a:"", r:"FAILED: stream_error"}`，本步不再用 `temperature=0` 重试；若已执行动作则退避 200 ms，下一步重新观测，已执行动作不重放。
 - 等待用户确认期间若收到停止请求（急停或 `Loop.stop`），UI confirmer 立即以拒绝唤醒 `confirm`，随后检查会话 generation 与 `stopping` 状态并返回 `outcome=stopped`，不再执行同一步剩余动作。暂停中收到的剩余动作作废，恢复后从下一步重新观测。壳通过 `loop.onEvent` 渲染时间线与结果。
 - 同一会话同一时刻只有一个在飞请求；生成流、校验请求、取消都经 `ModelClient` 串行。停止/急停时 `transport.cancel()` 关闭连接，网关会 abort 上游生成。
-- 无变化反馈：本步执行过会改变屏幕的动作（`click` / `double` / `right` / `drag` / `scroll` / `type` / `select` / `append` / `press` / `open`）且最后一个动作结果为 `ok` 时，稳定期结束后用 `capture.changed(since: 首个改屏动作开始时刻)` 判定（`say` 等不改屏动作不设置该时间戳，避免同一步里先 `say` 再 `open` 时拿 `say` 的时间戳判 `open` 的画面变化而误报 `NO EFFECT`）；纯 `scroll` 步且动作前元素表非空时改用前后元素表的视口签名（角色 + 标签 + 值 + 取整中心点）是否变化来判定，避免轮播、计时器等动态像素把原地滚动误判为有变化。本步只包含对文本输入类或表格单元格（`textfield` / `textarea` / `searchfield` / `combobox` / `cell`，即 `ElementRole.focusRoles`）的 `click` / `double` / `focus` 时跳过该判定（聚焦空输入框通常不产生像素变化，避免误导模型反复点击输入框）。没有变化就给本步最后一条历史追加 `NO EFFECT: screen did not change`，让模型下一步换做法。同一意图（动词 + 元素角色与标签 + 按键 + 文本，忽略每帧变化的元素编号；坐标寻址动作保留坐标，`drag` 保留起点、中间点与终点组成的完整点序列；`scroll` 只取 `dy` 数值、忽略目标元素与坐标）连续 `no_progress_limit` 步都没有引起变化时，`outcome=no_progress` 提前结束。该判定是启发式的：用户移动鼠标、光标闪烁或时钟控件也会算作变化，只用于提示与早停，不作为动作成功与否的凭据。
+- 无变化反馈：本步执行过会改变屏幕的动作（`click` / `double` / `right` / `drag` / `scroll` / `type` / `select` / `append` / `press` / `open`）且最后一个动作结果为 `ok` 时，稳定期结束后用 `capture.changed(since: 首个改屏动作开始时刻)` 判定（`say` 等不改屏动作不设置该时间戳，避免同一步里先 `say` 再 `open` 时拿 `say` 的时间戳判 `open` 的画面变化而误报 `NO EFFECT`）；纯 `scroll` 步且动作前元素表非空时改用前后元素表的视口签名（角色 + 标签 + 值 + 取整中心点）是否变化来判定，避免轮播、计时器等动态像素把原地滚动误判为有变化。本步只包含对文本输入类或表格单元格（`textfield` / `textarea` / `searchfield` / `combobox` / `cell`，即 `ElementRole.focusRoles`）的 `click` / `double` / `focus` 时跳过该判定（聚焦空输入框通常不产生像素变化，避免误导模型反复点击输入框）。没有变化就给本步最后一条历史追加 `NO EFFECT: screen did not change`，让模型下一步换做法。同一意图（动词 + 元素角色与标签 + 按键 + 文本，忽略每帧变化的元素编号；坐标寻址动作保留坐标，`drag` 保留起点、中间点与终点组成的完整点序列；`scroll` 只取 `dy` 数值、忽略目标元素与坐标；`wait` / `say` / `point` / `move` / `focus` 等不改屏动作不进入意图签名）连续 `no_progress_limit` 步都没有引起变化时，`outcome=no_progress` 提前结束。该判定是启发式的：用户移动鼠标、光标闪烁或时钟控件也会算作变化，只用于提示与早停，不作为动作成功与否的凭据。
 - `check_no_progress`：三条独立判定，任一命中即 `no_progress` 终止（`session.status = failed`）。
-  - 静默步：连续 `no_progress_limit`（默认 3）步模型没有给出任何 `say` 之外的有效动作行（只回空、非法行，或只有 `say` 而没有操作界面的动作）。判定依据是「有没有非 `say` 的有效动作行」，与帧是否变化无关。
-  - 重复步：只看动作意图，不看帧 `hash`，也不看元素编号；坐标寻址动作保留坐标、`drag` 保留完整点序列。连续 `no_progress_limit` 步意图序列完全相同（例如 `type` 打向同一角色的同一标签字段，编号每帧变化也算同一意图）时，把一条提示前置到 `notes` 供下一步回传；连续 `2 × no_progress_limit` 步仍重复则 `no_progress` 终止。两步交替重复（意图按 `A → B → A → B …` 循环达到 `no_progress_limit` 次）时前置提示停止反复点击/检查已完成界面，若任务操作已完成则直接保存、导出或 `done`，否则换一种做法；仅提示不终止。
+  - 静默步：连续 `no_progress_limit`（默认 3）步模型没有给出任何有效动作行（只回空、非法行，或只有 `say`）。判定依据是「有没有 `say` 之外的有效动作行」，与帧是否变化无关。
+  - 重复步：只看动作意图，不看帧 `hash`，也不看元素编号；坐标寻址动作保留坐标、`drag` 保留完整点序列。`wait` / `say` / `point` / `move` / `focus` 等不改屏动作不进入意图签名，也不重置重复/交替/无效步计数，因此 `[drag, wait]`、`wait`、`[drag, wait]` 这类序列仍把相同的 `drag` 计为连续重复；仅 `say` 的步骤计入静默步，仅 `wait` / `point` / `move` / `focus` 的步骤计为中性空转步（达 `no_progress_limit` 步前置提示，达 `2 × no_progress_limit` 步按 `no_progress` / `repeated actions` 终止），等待不算进展。连续 `no_progress_limit` 步意图序列完全相同（例如 `type` 打向同一角色的同一标签字段，编号每帧变化也算同一意图）时，前置提示明确「禁止原样重发，必须改变做法、改变坐标或先用 `press z` 撤销后重试」；从第 `no_progress_limit + 1` 次起至 `2 × no_progress_limit` 前，重复意图序列里的动作被拒绝执行：该动作不注入，`history` 记 `BLOCKED: duplicate action ...`（不记 `ok`），并前置拒绝提示、结束本步迫使模型下一步换动作；连续 `2 × no_progress_limit` 步仍重复则 `no_progress` 终止。无效果的动作序列连续 `no_progress_limit` 步无进展仍按无效步终止（优先于重复拒绝）。对 `press z` 撤销、方向键等合法重复输入有界放行：前 `no_progress_limit` 次执行并在达到阈值时提示，超过后拒绝执行。两步交替重复（意图按 `A → B → A → B …` 循环达到 `no_progress_limit` 次）时前置提示停止反复点击/检查已完成界面（若任务操作已完成则直接保存、导出或 `done`，否则换一种做法），超过阈值后同样拒绝执行并记 `BLOCKED: duplicate action ...`，达到 `2 × no_progress_limit` 次循环按 `no_progress` 终止；`click → type → press enter` 这类互不相同的多步序列不会触发交替判定。
   - 无效步：会改变屏幕的动作连续 `no_progress_limit` 步都没有带来任何画面变化，见上一条。
 
 ## 7. 动作 DSL（权威定义）
@@ -805,7 +806,7 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 | `done` 校验返回 `ok` / `unknown` / 空 / 无法解析 / 请求异常 | 仅 `ok` 直接通过；其余按无结论 fail-open，`done` 照常生效，日志记 `verify skipped` / `verify error` |
 | 空回复或只有非法行 | 用 `temperature=0` 重试一次；仍无有效动作行计入静默步；本步只有 `say` 而无其他动作也计入静默步 |
 | 动作执行失败 | 结果回传，让模型下一步自行修正；连续 3 次同类失败升级确认 |
-| 无进展 | 连续 3 步没有 `say` 之外的有效动作行（含只有 `say`）→ 每步前置「下一步必须输出界面动作」提示，连续 3 步终止；动作序列重复、两步交替重复（仅提示）或会改变屏幕的动作连续 3 步没有引起画面变化 → 写提示 / `no_progress` 终止 |
+| 无进展 | 连续 3 步没有 `say` 之外的有效动作行（含只有 `say`）→ 每步前置「下一步必须输出界面动作」提示，连续 3 步终止；动作序列重复（达 `no_progress_limit` 提示禁止原样重发，超过阈值拒绝执行并记 `BLOCKED: duplicate action ...`，`2×` 终止）、两步交替重复（同档提示/拒绝/终止）、仅 `wait` / `point` / `move` / `focus` 等不改屏动作（达 `no_progress_limit` 提示，`2×` 终止）或会改变屏幕的动作连续 3 步没有引起画面变化 → 写提示 / `no_progress` 终止 |
 | 进程崩溃 | `recorder` 为追加式，启动时检测未完成会话并提供续跑或丢弃 |
 | 会话重复 | `action_id` 去重表 TTL 10 分钟，重复动作标记 `skipped` |
 
@@ -831,7 +832,7 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 
 失败分类固定为四类，便于定位：定位错、理解错、执行错、验证错。
 
-自检：`cd client && swift run self-check` 跑纯逻辑检查（坐标换算、变化门控、元素表与 stale、DSL、动作文法与校验、提示词组装、流式行缓冲、SSE 与 chunk 映射、配置与端点解析、基准评分、主循环），全绿时退出码 0；2026-12-28 为 715 项通过。Command Line Tools 不带 XCTest，因此检查以普通可执行目标实现；迁移到 Xcode 后可平移为 XCTest。
+自检：`cd client && swift run self-check` 跑纯逻辑检查（坐标换算、变化门控、元素表与 stale、DSL、动作文法与校验、提示词组装、流式行缓冲、SSE 与 chunk 映射、配置与端点解析、基准评分、主循环），全绿时退出码 0；2026-12-28 为 740 项通过。Command Line Tools 不带 XCTest，因此检查以普通可执行目标实现；迁移到 Xcode 后可平移为 XCTest。
 
 ### 13.1 与服务端联调结论（2026-12-17）
 
@@ -950,3 +951,4 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 | 2026-12-28 | 新增 `transport.endpoint`、`transport.cloud.base_url`、`transport.cloud.model` 与统一端点解析 `ResolvedEndpoint`；cloud 请求 `{cloud.base_url}/chat/completions` 并带 `Authorization: Bearer <GAMMA_SKYDIVE_CLOUD_API_KEY>` 与 `model`，local 保持 `{base_url}/v1/chat/completions` 不发送 `model`；缺 key 建立客户端前报错退出；`doctor` cloud 模式显示 endpoint/模型/api key 状态且不探测 healthz/readyz，`config check` 打印 active endpoint 与 base_url/model 且不打印 key；`arenabench` cloud 模式跳过 `/readyz`；`ChatRequest` 新增可选 `model`；统一调用方（`run` / `bench` / `bench --arena` / `doctor` / `config check` / 悬浮壳）；§3.1 / §4.3 / §5.1 / §10 / §13 同步；自检 686 项 | 日常开发需要在私有化 local 网关与 OpenAI 兼容云端之间按配置切换，同时不把 API key 写入配置文件或日志 |
 | 2026-12-28 | 完整任务套件统一命名为 arenabench：目录迁至 `bench/arenabench/`，文档更名 `docs/arenabench-cases.md`，Swift 类型改为 `ArenaBench*`、执行器改为 `ArenaBenchRunner.swift`，CLI 改为 `bench --arena`（移除旧入口），`bench/run.sh` 改为 `--arena-only`；§2 拓扑、§3 目录与 CLI、§5.1、§13/§14 同步；自检 688 项 | 与 stepbench 并列命名完整任务套件，清理过期引用 |
 | 2026-12-28 | 迁入 arena-restore 的视觉任务支持：`drag` 支持带中间点的连续曲线 `drag x1 y1 x2 y2 [x3 y3 ...]`（`Action.via`、`Action.line` 还原、最多 32 点、中间点越界校验、`EventPlanner` 按 ≤ 10 px 细分插值、`ActionsGrammar.ebnf` 增加 `xy` 规则）；`Loop.intentSignature` 对坐标寻址动作保留坐标、`drag` 保留完整点序列；§4.3 system 规则补曲线画布/单笔画与结算未达标 `fail` 约束，§4.4 补 `via` 示例；§6/§7.1/§7.2/§8.4 同步；`DSLChecks` / `EventPlanChecks` / `LoopChecks` / `PromptChecks` 补断言，`BenchChecks` manifest 21 case；自检 715 项 | 为 arenabench 的 Skydive-Arena 视觉任务（A2 画路救企鹅）提供曲线拖拽能力，并把坐标动作从「视为同一意图」改为按完整路径区分，避免连续不同落点的绘制被误判为重复步 |
+| 2026-12-28 | 重复动作守卫：意图签名忽略 `wait` / `say` / `point` / `move` / `focus` 等不改屏动作，`[drag, wait]`、`wait`、`[drag, wait]` 计为连续相同 `drag`；纯 `wait` / `point` / `move` / `focus` 达 `no_progress_limit` 提示、`2×` 按 `no_progress` 终止；同一序列达 `no_progress_limit` 时提示「禁止原样重发，必须改变做法、改变坐标或先撤销」，超过阈值（`no_progress_limit + 1` 起）拒绝执行并记 `BLOCKED: duplicate action ...`（不记 `ok`），`2×` 终止；交替循环同样提示/拒绝/`2×` 终止，不误伤 `click → type → press enter` 三步序列；`press z`、方向键等合法重复输入有界放行；§4.7 / §6 / §11 / §13 同步；自检 740 项 | 企鹅关实跑证据（qwen 重复同一条 `drag` 5–10 次耗光墨水、deepseek `drag+wait` 与 `wait` 交替重复）显示旧守卫被 `wait` / `say` 打断且只提示不拦截，需在重复且无进展时拒绝原样重发并提前结束 |
