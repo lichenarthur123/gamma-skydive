@@ -16,14 +16,13 @@ func promptChecks() {
     check.expect(system.contains("drag 可带中间点"), "system explains drag waypoints")
     check.expect(!system.contains("drag 450 600 520 470 640 430 760 470 850 600"),
                  "system drops fixed numeric drag example")
-    check.expect(system.contains("全部放在同一条 drag 里"), "system explains one-stroke curved drag")
-    check.expect(system.contains("起笔点与收笔点的 y 都要与雪地表面齐平"), "system explains bank height for drawn bridge")
-    check.expect(system.contains("按最新截图重新对齐雪面高度和缺口两岸"),
-                 "system realigns with latest screenshot after falling")
-    check.expect(system.contains("先按 Z 撤销最后一条"), "system keeps undo-and-redraw rule")
-    check.expect(!system.contains("再把弧线画得更高"), "system no longer encourages higher arc after falling")
-    check.expect(system.contains("不要一味把弧线画得更高"), "system warns against blindly raising arc")
-    check.expect(system.contains("截图到动作执行之间有延迟"), "system explains screenshot-to-action latency")
+    check.expect(system.contains("可用于连续曲线拖拽"), "system explains curved drag generically")
+    for word in ["雪地", "落水", "企鹅", "墨水", "画布", "拱形桥", "缺口"] {
+        check.expect(!system.contains(word), "system avoids case-specific word: \(word)")
+        check.expect(!PromptBuilder.verifyText(task: "t", actions: ["click #1"]).contains(word),
+                     "verify text avoids case-specific word: \(word)")
+    }
+    check.expect(system.contains("截图到动作执行之间存在延迟"), "system explains screenshot-to-action latency")
     check.expect(system.contains("不要把旧截图的像素位置直接照搬"),
                  "system forbids reusing stale screenshot coordinates")
     check.expect(system.contains("当附图带坐标网格时，按网格刻度读取/换算目标坐标"),

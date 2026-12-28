@@ -39,7 +39,6 @@ public enum DoneGuard {
         Rule(needle: "未能完成", english: false, guarded: false),
         Rule(needle: "通关失败", english: false, guarded: false),
         Rule(needle: "任务失败", english: false, guarded: false),
-        Rule(needle: "落水过多", english: false, guarded: false),
         Rule(needle: "失败", english: false, guarded: true),
         Rule(needle: "超时", english: false, guarded: true),
         Rule(needle: "未得分", english: false, guarded: false),
