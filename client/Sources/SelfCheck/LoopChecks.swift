@@ -358,6 +358,34 @@ func loopChecks() async {
     }
 
     do {
+        let h = makeLoop(actionEvents([])) {
+            $0.loop.noProgressLimit = 3
+            $0.loop.maxSteps = 6
+        }
+        h.transport.scripts = [
+            actionEvents(["drag 100 100 200 100"]),
+            actionEvents(["drag 300 100 400 100"]),
+            actionEvents(["drag 500 100 600 100"]),
+            actionEvents(["drag 700 100 800 100"]),
+            actionEvents(["drag 900 100 1000 100"]),
+            actionEvents(["drag 100 100 200 100"]),
+        ]
+        let result = await h.loop.run(task: "test", session: h.session)
+        check.expectEqual(result.outcome, Loop.Outcome.exhausted, "drags at different points are distinct intents")
+        check.expectEqual(h.runner.actions.count, 6, "distinct drags all run")
+    }
+
+    do {
+        let h = makeLoop(actionEvents(["drag 100 100 200 100"])) {
+            $0.loop.noProgressLimit = 3
+            $0.loop.maxSteps = 6
+        }
+        let result = await h.loop.run(task: "test", session: h.session)
+        check.expectEqual(result.outcome, Loop.Outcome.noProgress, "same drag repeated stops the loop")
+        check.expectEqual(result.steps, 6, "same drag counted")
+    }
+
+    do {
         let a = Element(n: 1, pid: 1, role: "textfield", label: "Name", value: "draft",
                         box: [10, 10, 120, 20], center: [70, 20], enabled: true, secure: false, window: "")
         let b = Element(n: 2, pid: 1, role: "textfield", label: "Name", value: "draft.txt",

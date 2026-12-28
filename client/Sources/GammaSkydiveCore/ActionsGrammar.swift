@@ -8,6 +8,7 @@ root ::= line ("\n" line)*
 line ::= click | double | right_click | move | drag | scroll | type | select | append | focus | press | open | wait | point | say | done | fail
 
 target ::= "#" [0-9]+ | [0-9]+ " " [0-9]+
+xy ::= [0-9]+ " " [0-9]+
 button ::= "left" | "right" | "middle"
 button_opt ::= " " button | ""
 count ::= "1" | "2" | "3"
@@ -17,7 +18,7 @@ click ::= "click " target button_opt count_opt
 double ::= "double " target
 right_click ::= "right " target
 move ::= "move " target
-drag ::= "drag " [0-9]+ " " [0-9]+ " " [0-9]+ " " [0-9]+
+drag ::= "drag " xy (" " xy)+
 scroll ::= "scroll " target " dy " "-"? [0-9]+ | "scroll " target " " "-"? [0-9]+
 type ::= "type " string | "type #" [0-9]+ " " string
 select ::= "select #" [0-9]+ " " string

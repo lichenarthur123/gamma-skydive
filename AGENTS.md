@@ -10,8 +10,8 @@
 |---|---|---|
 | `docs/client-skeleton.md` | 客户端架构、模块、内部接口、动作 DSL、安全门、日志与恢复 | 客户端本地契约 |
 | `docs/server-skeleton.md` | 服务端 API、SSE 事件、模型服务、提示词装配、容量与部署 | 跨端 API 契约 |
-| `docs/bench.md` | stepbench（单步）与 arenabench（完整任务）的 manifest、期望、报表与结论契约 | 客户端基准契约 |
-| `docs/arenabench-cases.md` | arenabench 用例分类、来源映射、OSWorld 域覆盖矩阵与新增用例规范 | 客户端完整任务用例分类 |
+| `docs/bench.md` | stepbench（单步）与 arenabench（完整任务与视觉游戏）的 manifest、期望、报表与结论契约 | 客户端基准契约 |
+| `docs/arenabench-cases.md` | arenabench 用例分类、来源映射、OSWorld 域覆盖矩阵、视觉任务说明与新增用例规范 | 客户端完整任务用例分类 |
 
 ## 目录
 
@@ -34,7 +34,7 @@ gamma-skydive/
   bench/                     # 客户端基准：stepbench（单步）+ arenabench（完整任务）
     run.sh                   # 跑两类套件并输出统一结论
     stepbench/               # manifest.json + fixtures/
-    arenabench/              # manifest.json + verify.py + fixtures/
+    arenabench/              # manifest.json + verify.py + serve.py + fixtures/ + vendor/（21 case，含 2 个视觉任务）
     tools/make_fixtures.swift
   server/        # 尚未创建
 ```

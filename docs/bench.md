@@ -1,8 +1,8 @@
 # 客户端基准（Bench）
 
-- 状态：v0.8
+- 状态：v0.9
 - 最后更新：2026-12-28
-- 范围：单步与完整任务两类基准、manifest 契约、报表与 fixture 生产流程
+- 范围：单步与完整任务（含 Skydive-Arena 视觉任务）两类基准、manifest 契约、报表与 fixture 生产流程
 - 权威性：本文档是**客户端基准契约**的权威来源。动作语法与提示词组装见 `docs/client-skeleton.md` §4.3、§7；请求字段见 `docs/server-skeleton.md` §4.2。
 
 ## 1. 定位
@@ -10,7 +10,7 @@
 Bench 有两个层级，共用一套结论输出：
 
 - **stepbench**：给定一张冻结的截图、一份冻结的元素表和一条任务，判定模型给出的第一个动作是否正确，并测首动作延迟。
-- **arenabench**：给定一条完整任务，驱动真实客户端循环直到 `done` / `failed` / `stopped` / `no_progress` / `exhausted`，判定任务结果；它依赖真实桌面与真实输入，只在 `drive` 模式有意义。
+- **arenabench**：给定一条完整任务，驱动真实客户端循环直到 `done` / `failed` / `stopped` / `no_progress` / `exhausted`，判定任务结果；包含 19 个完整任务与 2 个 Skydive-Arena 视觉游戏任务（A1 `cups` 三仙归洞、A2 `penguin` 画路救企鹅，见 §3.3），共 21 个 case。桌面任务用 `setup` / `verify` 断言磁盘或应用状态，视觉任务通过本地 bench 服务回传结算结果并由 `verify.py` 校验；它依赖真实桌面与真实输入，只在 `drive` 模式有意义。
 
 stepbench 回答「单步选得对不对」，arenabench 回答「整条任务能不能做完」。两者都不替代端到端任务验收，但把「提示词 / 模型 / DSL 改动」与「真实桌面环境」分开：stepbench 冻结输入，arenabench 冻结任务文本并固定前置应用。
 
@@ -28,7 +28,7 @@ stepbench 的设计直接借自 SGLive 的 `bench/sts_steps.py`：
 |---|---|---|
 | `self-check` | DSL、坐标、安全门、事件展开、循环状态机 | 模型行为 |
 | `gamma-skydive bench`（stepbench） | 模型在冻结观测上的首动作正确率与延迟 | 多步任务、真实注入 |
-| `gamma-skydive bench --arena`（arenabench） | 完整任务在真实客户端上的结果、步数与耗时 | 单点归因、可重复的环境 |
+| `gamma-skydive bench --arena`（arenabench） | 完整任务与视觉游戏在真实客户端上的结果、步数与耗时 | 语音任务、单点归因、可重复的环境 |
 | `bench/run.sh` | stepbench + arenabench 的顺序执行与最终结论 | 替代单个套件的细节 |
 | 端到端任务 | 成功率和执行链路 | 单点归因 |
 
@@ -207,6 +207,42 @@ arenabench 每次运行是一次完整的客户端会话：真实采集、真实
 
 arenabench 使用 `AlwaysAllowConfirmer`，安全门的确认提示自动通过；`caps`、越界、`secure` 与危险文本四类拒绝规则仍然生效，不受影响。
 
+### 3.3 Arenabench 视觉任务
+
+`bench/arenabench/manifest.json` 中另外 2 个 case 来自 Skydive-Arena 的原版视觉任务，只覆盖不带语音的 A 类动态视觉任务。Skydive-Arena 原版 13 项任务中，B1–E3 共 10 项都依赖预合成中英双语语音流，E4 `robot` 同时依赖语音与 MuJoCo/Three 三维 bundle，均按「放弃语音相关 case」不纳入。
+
+| case | 任务 | app | maxSteps | verify |
+|---|---|---|---|---|
+| `arena-a1-cups-l1` | A1 三仙归洞：`mode=drill`、`level=1`、`seed=bench-arena-v1`、`role=agent`、`name=Gamma`；5 回合，按数字键或点击选杯 | Google Chrome | 60 | `python3 "$GAMMA_SKYDIVE_MANIFEST_DIR/verify.py" cups --level 1 --seed bench-arena-v1` |
+| `arena-a2-penguin-l1` | A2 画路救企鹅：`level=1`、`seed=bench-arena-v1`、`role=agent`、`name=Gamma`；用鼠标在雪地上画桥让企鹅到达冰屋 | Google Chrome | 40 | `python3 "$GAMMA_SKYDIVE_MANIFEST_DIR/verify.py" penguin --level 1 --seed bench-arena-v1` |
+
+`bench/arenabench/` 视觉任务文件：
+
+| 路径 | 说明 |
+|---|---|
+| `vendor/cups.html` | Skydive-Arena 原版 A1 页面；仅在末尾追加 URL 参数覆盖（`mode` / `level` / `seed` / `name` / `role` / `autostart`）与 `/__result` 上报桥接（包装 `Store.add`） |
+| `vendor/penguin.js` | Skydive-Arena 原版 A2 游戏逻辑，原样复制 |
+| `vendor/penguin.html` | A2 的最小运行时 harness：定义 `window.Arena.register` 与 `g` 上下文（`root/level/lang/t/advanced/rand/log/on/after/every/frame/finish/cleanup/invalidate/sound/output`），加载 `penguin.js`，由 `finish(score, metrics, pass)` 上报结果并显示 `#done` 结算遮罩 |
+| `serve.py` | 本地静态服务：`--root --result --port [--bind] [--token-file]`；`GET /__health` 返回 `ok`；`GET /cups.html` / `/penguin.html` 在 `</head>` 前注入只对 `/__result` 与 `/__log` 请求附加 `X-Arena-Token` 头的 `fetch` 包装脚本；`POST /__result` 与 `POST /__log` 校验该头（不匹配返回 403），分别原子写入结果 JSON 与追加诊断 JSONL 到 `<result>.log`（单条上限 64 KiB） |
+| `verify.py` | 合并后的统一校验脚本：19 个完整任务子命令（见 §6）加 `cups` / `penguin` 两个视觉任务子命令；视觉参数 `--result`（默认 `~/Library/Caches/gamma-skydive-arena/result.json`）、`--level`、`--seed`、`--min-correct`（默认 3）、`--min-score` |
+| `manifest.json` | `name: client-arenabench`，21 个 case（19 个完整任务 + 2 个视觉任务），使用 `--arena` 的 case 格式，视觉任务 `expect` 均为空对象，全部通过 `verify` 判定 |
+| `fixtures/` | 19 个完整任务的 fixture（`osworld/`、`web/`） |
+
+结果回传字段与判定：
+
+- 页面通过 `POST /__result` 回传：`id`、`player`、`mode`（cups 为 `drill`）、`level`、`seedBase`、`score`、`max`、`correct`、`rounds`、`metrics`、`pass`（penguin）、`lang`、`durationMs` 等；请求必须带 `setup` 每轮随机生成并写入 `token` 文件的 `X-Arena-Token` 头。
+- `verify.py cups`：`id=cups`、`player.type=agent`、`mode=drill`、`level` 等于 `--level`、`seedBase` 为 `--seed` 或 `C:<seed>`、`metrics.rounds=5`、`metrics.correct >= --min-correct`。
+- `verify.py penguin`：`id=penguin`、`player=agent`、`level` / `seedBase` 匹配、`pass=true`；给 `--min-score` 时再要求 `score >= --min-score`。
+- 没有结果文件（任务未走到结算）按 verify 失败处理；阈值不放宽。
+- A2 页面启动时把窗口几何（`innerW/innerH/dpr/screenX/screenY/outerW/outerH/rect`）与 `g.log` 事件经 `POST /__log` 写入 `<result>.log`，只用于诊断，判定不读取它；临时目录在 `teardown` 删除。
+- 视觉任务的结果、token、HTTP 日志、pid 与 Chrome 窗口 id 统一放在 `~/Library/Caches/gamma-skydive-arena/`，不写入任务工作目录 `~/Desktop/skydive-bench`；每轮 `setup` 重新生成随机 token，服务端只接受带该 token 的结果与日志上报。
+
+环境与清理契约：
+
+- 本地服务固定监听 `127.0.0.1:8780`。`setup` 先关闭 Chrome 中 URL 以 `http://127.0.0.1:8780` 开头的标签页，杀掉占用 8780 的进程，清空并重建 `~/Library/Caches/gamma-skydive-arena`、写入随机 `token` 文件，后台启动 `serve.py --port 8780 --root "$GAMMA_SKYDIVE_MANIFEST_DIR/vendor" --result "$HOME/Library/Caches/gamma-skydive-arena/result.json" --token-file "$HOME/Library/Caches/gamma-skydive-arena/token"`（pid 写 `arena.pid`），`curl /__health` 失败则该 case `not_started`；随后用 AppleScript 新建 Chrome 窗口打开对应页面并把窗口 id 写入 `chrome.id`。
+- `teardown` 按 `chrome.id` 关闭自己建的窗口、兜底关闭 8780 前缀标签页、按 `arena.pid` 与 `lsof -ti tcp:8780` 杀服务、删除 `~/Library/Caches/gamma-skydive-arena`；不关闭用户其它 Chrome 窗口或标签。
+- 任务文本不写死像素坐标（页面随窗口缩放），只描述页面元素与操作；任务文本、`maxSteps` 与 verify 阈值的改动属于基准变更。
+
 ## 4. Stepbench 判定
 
 `expect` 字段：
@@ -252,7 +288,7 @@ arenabench 使用 `AlwaysAllowConfirmer`，安全门的确认提示自动通过�
 
 `done` 只代表模型自述完成。结果里单独记录 `falseDone`：循环以 `done` 结束但任一约束未通过。`falseDone` 比例是模型诚实度的直接指标，不能当成普通失败忽略。
 
-`app` 解析或打开失败、前台确认失败、`setup` 失败时不启动会话，记一条 `outcome=not_started` 的失败，不按 `--runs` 重复。arenabench 不提供「或」期望：要同时接受多种结果，拆成多个 case 分别统计。
+`app` 解析或打开失败、前台确认失败、`setup` 失败时不启动会话，记一条 `outcome=not_started` 的失败，不按 `--runs` 重复。arenabench 不提供「或」期望：要同时接受多种结果，拆成多个 case 分别统计。视觉任务（§3.3）的 `verify` 读取 `~/Library/Caches/gamma-skydive-arena/result.json`，按任务 id、`player`、`level`、`seedBase` 与达标字段判定，详见 §3.3。
 
 ## 5. 运行与报表
 
@@ -263,6 +299,7 @@ gamma-skydive bench --manifest bench/stepbench/manifest.json --json > bench-repo
 
 gamma-skydive bench --arena --manifest bench/arenabench/manifest.json --mode drive --yes
 gamma-skydive bench --arena --manifest bench/arenabench/manifest.json --mode drive --yes --json
+gamma-skydive bench --arena --manifest bench/arenabench/manifest.json --mode drive --yes --case arena-a1-cups-l1
 ```
 
 | 参数 | 默认 | 说明 |
@@ -371,7 +408,7 @@ result: PASS
 
 - 默认只跑 stepbench；arenabench 被跳过且 stepbench 通过时结论为 `PARTIAL`，退出码 0；stepbench 失败仍为 `FAIL`，退出码 1。
 - `--mode drive --yes` 同时跑 arenabench；任一执行过的套件失败则 `result: FAIL`，退出码 1。
-- `--step-only` / `--arena-only` 只跑一个；`--arena-only` 必须带 `--mode drive --yes`。
+- `--step-only` / `--arena-only` 只跑一个；`--arena-only` 必须带 `--mode drive --yes`，执行 `bench/arenabench/manifest.json` 的全部 21 个 case（19 个完整任务 + 2 个视觉任务）。
 - `--runs N` 只作用于 stepbench；arenabench 固定每 case 1 次。
 - 参数错误返回 2；构建失败打印 `result: FAIL` 并返回 1。
 
@@ -396,7 +433,7 @@ swift bench/tools/make_fixtures.swift bench/stepbench/fixtures
 
 arenabench 的「fixture」是环境本身：`app` 打开的应用、窗口位置、初始数据都会影响结果。每个 case 应固定 `app`，并在任务文本里写清起始状态；同一 case 连续两次通过后，才能把数字当基线。
 
-当前 `bench/arenabench/manifest.json` 共 19 个 case，全部从公开 computer-use 基准抽取原题并按本机 macOS 应用做最小适配：17 个来自 OSWorld（7 个 `test_small` + 10 个 `test_all` 其余题目），2 个来自 `LocalKinAI/macbench`。OSWorld 域分布、宏观类别、能力分类与覆盖矩阵见 `docs/arenabench-cases.md`。Thunderbird 与 LibreOffice Impress 按要求暂缓；本机未安装 LibreOffice，原先从 LibreOffice Calc 映射到 Numbers 的 3 个表格 case 已删除。
+当前 `bench/arenabench/manifest.json` 共 21 个 case：19 个完整任务全部从公开 computer-use 基准抽取原题并按本机 macOS 应用做最小适配（17 个来自 OSWorld：7 个 `test_small` + 10 个 `test_all` 其余题目；2 个来自 `LocalKinAI/macbench`），另 2 个为 §3.3 的 Skydive-Arena 视觉任务（`arena-a1-cups-l1`、`arena-a2-penguin-l1`）。OSWorld 域分布、宏观类别、能力分类与覆盖矩阵见 `docs/arenabench-cases.md`。Thunderbird 与 LibreOffice Impress 按要求暂缓；本机未安装 LibreOffice，原先从 LibreOffice Calc 映射到 Numbers 的 3 个表格 case 已删除。
 
 | case | 来源 | app | 原题、适配与状态断言 |
 |---|---|---|---|
@@ -419,12 +456,14 @@ arenabench 的「fixture」是环境本身：`app` 打开的应用、窗口位�
 | `osw-preview-mirror-photo` | OSWorld `72f83cdc-bf76-4531-9a1b-eb893a13f8aa`（`gimp`） | Preview | GIMP 水平镜像映射到 Preview，任务补 `Save the edited photo in place.`，fixture 为本地生成的左右不对称 `berry_mirror.png`；`verify` 比较输出与源图的水平镜像 MSE < 0.01，同时要求与原图 MSE > 0.01 |
 | `osw-chrome-password-settings` | OSWorld `12086550-11c0-466b-b367-1d9e75b3910e`（`chrome`） | Google Chrome | 原题导航到 Chrome 密码管理页；`setup` 起本地起始页并在新窗口打开，`teardown` 按记录的 window id 关窗；`verify` 读取 Chrome 各窗口 active tab URL，接受 `chrome://password-manager/passwords` 或 `chrome://settings/passwords` |
 | `osw-chrome-webpage-to-pdf` | OSWorld `e1e75309-3ddb-4d09-92ec-de869c928143`（`chrome`） | Google Chrome | 原题把当前网页打印为 PDF 存 Desktop 默认文件名并要求无边距；适配到本地静态页 `fixtures/web/chrome-report/`（标题 `skydive-notes`）与目标目录 `~/Desktop/skydive-bench/`，去掉无法由状态断言检查的无边距要求；`verify` 检查默认文件名 `skydive-notes.pdf` 存在并用 PDFKit 提取文本核对页面关键句 |
+| `arena-a1-cups-l1` | Skydive-Arena A1 三仙归洞 | Google Chrome | 本地 `serve.py`（端口 `8780`）+ `vendor/cups.html`，`mode=drill`、`level=1`、`seed=bench-arena-v1`、`role=agent`、`name=Gamma`；5 回合按数字键或点击选杯，`maxSteps` 60；页面经 `/__result` 回传结算结果，`verify` 运行 `verify.py cups --level 1 --seed bench-arena-v1`，要求 `player.type=agent`、`mode=drill`、`metrics.rounds=5`、`metrics.correct >= 3` |
+| `arena-a2-penguin-l1` | Skydive-Arena A2 画路救企鹅 | Google Chrome | 本地 `serve.py`（端口 `8780`）+ `vendor/penguin.html` + `vendor/penguin.js`，`level=1`、`seed=bench-arena-v1`、`role=agent`、`name=Gamma`；用带中间点的 `drag` 在雪地上画桥让企鹅到达冰屋，`maxSteps` 40；`verify` 运行 `verify.py penguin --level 1 --seed bench-arena-v1`，要求 `player=agent`、`pass=true` |
 
 OSWorld 适配与 fixture：
 
 - 所有 OSWorld 文件资产放在 `bench/arenabench/fixtures/osworld/`；`authors/` 下 4 篇 PDF 取自官方 file cache 并只保留第一页（含真实第一作者姓名、邮箱、单位），用于控制仓库体积；其余新增 fixture 为本地生成且自包含：`os-copy-jpgs/`（递归复制的照片目录树）、`writer_heading.rtf`、`zoo_intro.rtf`、`project_summary.rtf`、`berry_mirror.png`。
 - `bench/arenabench/fixtures/web/flightaware/` 是 FlightAware Discussions 的本地静态复刻：首页 → `/c/flightaware/general/` → 5 个 topic 页面，其中 `/t/the-banter-thread/4412/` 的回复/帖子数最高；`fixtures/web/chrome-start/`（标题 `Chrome Task Start`，端口 `8769`）是 Chrome 密码设置任务的起始页；`fixtures/web/chrome-report/`（标题 `skydive-notes`，端口 `8770`）是 Chrome 网页转 PDF 的页面。
-- `bench/arenabench/verify.py` 提供全部 19 个 case 的 `verify` 子命令：`darken`、`saturation`、`authors`、`replace-text`、`flightaware`、`clipboard`、`force-quit`、`finder-batch-rename`、`finder-compress`、`copy-jpgs`、`chmod-files`、`rename-folder`、`append-br`、`center-heading`、`font-times`、`export-pdf`、`mirror-horizontal`、`password-settings`、`webpage-pdf`。只依赖 Python 标准库与 macOS 自带命令：图像用 `sips -s format bmp` 转 BMP 后解析像素，RTF 用 `textutil -convert html -stdout` 解析段落样式/字体，PDF 用 `osascript -l JavaScript` 的 PDFKit 读取文本，xlsx 直接解 OOXML zip/XML，不依赖 Pillow / openpyxl。`authors` 同时接受无标题行与 Numbers 新建表格带标题行的导出布局（offset 0 / 1），并忽略 Numbers 导出的摘要 sheet。
+- `bench/arenabench/verify.py` 提供全部 19 个完整任务 case 的 `verify` 子命令（另含视觉任务的 `cups` / `penguin`，见 §3.3）：`darken`、`saturation`、`authors`、`replace-text`、`flightaware`、`clipboard`、`force-quit`、`finder-batch-rename`、`finder-compress`、`copy-jpgs`、`chmod-files`、`rename-folder`、`append-br`、`center-heading`、`font-times`、`export-pdf`、`mirror-horizontal`、`password-settings`、`webpage-pdf`。只依赖 Python 标准库与 macOS 自带命令：图像用 `sips -s format bmp` 转 BMP 后解析像素，RTF 用 `textutil -convert html -stdout` 解析段落样式/字体，PDF 用 `osascript -l JavaScript` 的 PDFKit 读取文本，xlsx 直接解 OOXML zip/XML，不依赖 Pillow / openpyxl。`authors` 同时接受无标题行与 Numbers 新建表格带标题行的导出布局（offset 0 / 1），并忽略 Numbers 导出的摘要 sheet。
 - `osw-authors-table` 的表格输出仍由模型使用 Numbers 创建/导出：Numbers 打开 `.xlsx` 是导入副本，`cmd+s` 不写回原文件，需在终端用 `osascript` 导出到目标路径；导出可能附加「导出摘要」/「Export Summary」sheet，`verify.py` 已忽略并兼容新建表格带标题行的 offset 0 / 1 布局。`setup` 先用 `pkill -9 -x Numbers` 再 `open -na "Numbers Creator Studio" --args -ApplePersistenceIgnoreState YES` 清空恢复态，`teardown` 用 `pkill -9 -x Numbers` 清理。
 - Preview 的「调整颜色」是独立浮窗，关闭文档后仍可能留在屏幕上并污染下一次运行；两个 Preview case 的 `setup` / `teardown` 在关闭文档后用 System Events 查找窗口「调整颜色」并点击关闭按钮（不存在则忽略）。
 - OSWorld `test_small` 的其余任务未纳入：Chrome 的 Bing 默认搜索、清除跟踪器、桌面快捷方式依赖在线站点或会改写本机 Chrome 配置；Thunderbird、VLC、LibreOffice Impress 在本机未安装或按要求暂缓；LibreOffice Calc 的 3 个表格任务因本机无 LibreOffice 且 Numbers 语义不兼容已删除，LibreOffice Writer 的任务已适配为本机 TextEdit；VS Code 与 GIMP 的单任务已分别映射到 TextEdit 与 Preview；回收站恢复受 `~/.Trash` TCC 限制；其余多应用任务依赖 Google Drive、Google Scholar、arXiv 等在线服务，或需修改 Linux 系统用户、运行 `sar` 等环境工具。本次扩展另从 OSWorld `test_all` 抽取 10 个任务（`os` 4 个、`libreoffice_writer` 3 个、`chrome` 2 个、`gimp` 1 个），完整分类、覆盖矩阵与暂缓项见 `docs/arenabench-cases.md`。
@@ -443,6 +482,7 @@ OSWorld 适配与 fixture：
 - `osw-finder-copy-jpgs`、`osw-terminal-chmod-files`、`osw-finder-rename-folder`、`osw-terminal-append-br` 在 `~/Desktop/skydive-bench` 下建立独立初始状态；访达用例打开目标目录窗口并在 `teardown` 按 target 关闭；`verify` 只读文件、权限与文本内容。
 - Chrome 新窗口用例（`osw-chrome-password-settings` 端口 `8769`、`osw-chrome-webpage-to-pdf` 端口 `8770`）在 `setup` 关闭残留的本地端口标签、启动本地 HTTP 服务并用 AppleScript 新建专用 Chrome 窗口，把 window id 写入 `~/Desktop/skydive-bench/chrome.id`；`teardown` 按 id 关闭该窗口并兜底关闭本地端口标签、杀掉 HTTP 服务、删除临时目录，不关闭用户其它标签，也不读写 Chrome Preferences/Bookmarks。
 - 所有 case 的 `setup` 第一条先执行 `osascript -e 'if application "Terminal" is running then tell application "Terminal" to close every window' 2>/dev/null || true; pkill -9 -x Terminal 2>/dev/null || true; sleep 0.5; open -na Terminal --args -ApplePersistenceIgnoreState YES; sleep 1`，关闭上一个 case 留下的 Terminal 窗口和回滚缓冲并以无恢复状态重新启动 Terminal；否则上次的命令输出（例如 `secret.docx` 路径）、`command not found` 报错或未闭合的 `for` 续行提示会污染下一个 case 的观测与执行。`osw-authors-table` 的 `setup` 第二条再执行 `pkill -9 -x Numbers 2>/dev/null || true; sleep 0.5; open -na "Numbers Creator Studio" --args -ApplePersistenceIgnoreState YES; sleep 1`，避免 Numbers 恢复自动保存的旧文稿。
+- 视觉任务（`arena-a1-cups-l1`、`arena-a2-penguin-l1`）的 `setup` 关闭 `http://127.0.0.1:8780` 前缀标签页、清理并重建 `~/Library/Caches/gamma-skydive-arena`、写入随机 token、启动 `serve.py` 并写入 `arena.pid`、`curl /__health` 探活，再用 AppleScript 新建 Chrome 窗口打开对应页面并写入 `chrome.id`；`teardown` 按 `chrome.id` 关窗、关闭 8780 前缀标签页、按 `arena.pid` 与 `lsof -ti tcp:8780` 杀服务并删除缓存目录。视觉任务结果只写 `~/Library/Caches/gamma-skydive-arena/`，不占用 `~/Desktop/skydive-bench`。
 
 从一次真实运行生成 fixture：
 
@@ -477,7 +517,14 @@ arenabench 必须跑：
 - 改安全门、确认规则、执行器或输入注入路径
 - 改 `app` 打开语义或任务文本模板
 
-arenabench 需要真实注入，用 `bench/run.sh --mode drive --yes` 或等价的 `bench --arena ... --mode drive --yes`。跑之前关闭无关窗口，避免任务点错目标或污染结果。
+arenabench 需要真实注入，用 `bench/run.sh --mode drive --yes`（或 `bench/run.sh --arena-only --mode drive --yes` 只跑 arena）或等价的 `bench --arena ... --mode drive --yes`。跑之前关闭无关窗口，避免任务点错目标或污染结果；视觉任务会占用 Chrome 前台并启动 `127.0.0.1:8780` 本地服务，`teardown` 只关闭自己创建的 Chrome 窗口。
+
+视觉任务（§3.3）必须跑：
+
+- 改 `drag` 曲线语法/插值、`Loop` 意图签名中的坐标保留、游戏画布提示词或 `Prompt.swift` 的 `fail` 结算规则
+- 改 `bench/arenabench/vendor/` 游戏页面、`serve.py` 桥接或 `verify.py cups/penguin` 判定
+
+改 `drag` 曲线或视觉提示词后先用 `self-check` 覆盖 `DSLChecks` / `EventPlanChecks` / `LoopChecks`，再对 `arena-a1-cups-l1` 与 `arena-a2-penguin-l1` 做 `--case` 冒烟，最后按同一环境对比全量 21 case。
 
 做法：
 
@@ -493,6 +540,7 @@ bench 不设绝对通过线：不同机器、不同服务端负载下延迟会�
 - 新增动词时，在 `docs/client-skeleton.md` §7.1、`ActionsGrammar.swift`（并用 xgrammar 重新编译验证）、`Prompt.swift` 与 bench 的覆盖 case 同步；bench 至少补一个该动词的 case。服务端只做 `guided_grammar` 透传与映射，不维护动词表。
 - 删除或重命名 case 属于基准变更，需要说明原因；不要为了「全绿」改期望。
 - manifest 与 fixture 放同一目录树：`bench/stepbench/manifest.json` + `bench/stepbench/fixtures/`，`bench/arenabench/manifest.json`。新增完整任务时同时写清 `app`、`task` 和 `expect`，任务文本不引用易变页面。
+- arenabench 的完整任务与视觉任务都放在 `bench/arenabench/manifest.json`，完整任务 fixture 放 `bench/arenabench/fixtures/`；新增视觉任务时把原版页面复制到 `bench/arenabench/vendor/`，只追加 URL 参数覆盖与 `/__result` / `/__log` 上报桥接，不改原版游戏逻辑；`verify.py` 阈值不放宽：`cups` 要求 `player.type=agent`、`mode=drill`、5 回合至少答对 `--min-correct`（默认 3），`penguin` 要求 `player=agent` 且 `pass=true`。
 - stepbench 代码在 `GammaSkydiveCore/Bench.swift`（纯逻辑）与 `GammaSkydiveCLI/BenchRunner.swift`（网络与报表）；arenabench 的 manifest 与评分也在 `Bench.swift`，执行在 `GammaSkydiveCLI/ArenaBenchRunner.swift`；`self-check` 的 `bench` suite 覆盖两类 manifest 解码、元素表解析、评分与百分位。
 - `bench/run.sh` 是结论入口；改参数或结论格式时同步 §5.3。
 
@@ -524,6 +572,7 @@ bench 不设绝对通过线：不同机器、不同服务端负载下延迟会�
 - `--runs` 之间是否加固定间隔，以区分服务端排队与模型波动；当前串行、无间隔。
 - 是否把 bench 报表纳入服务端升级流程（§5.6 的黄金集）并保存历史曲线。
 - fixture 的自动采集（一条命令产出截图 + 元素表 + case 骨架）尚未实现，当前按 §6 手工组装。
+- Arena 21-case 基座整合（2026-12-28）：从 `arena-restore` 备份恢复 Skydive-Arena A1/A2 视觉任务并迁入 arenabench 命名：`bench/arena/*` → `bench/arenabench/*`（`manifest.json` 合并为 `client-arenabench` 21 个 case：19 个原有完整任务 + `arena-a1-cups-l1` + `arena-a2-penguin-l1`；`vendor/cups.html`、`vendor/penguin.html`、`vendor/penguin.js` 与 `serve.py` 原样保留；`verify.py` 在 19 个子命令之外增加 `cups` / `penguin` 与顶层 `--help`）；客户端迁入带中间点的 `drag x1 y1 x2 y2 [x3 y3 ...]`（`Action.via`、`Action.line` 还原、`EventPlanner` 按截图距离 ≤ 10 px 细分、`Loop.intentSignature` 对坐标寻址动作保留完整点序列），`ActionsGrammar` / DSL / 文法 / `Prompt.swift` 补曲线 drag 与游戏画布、结算未达标 `fail` 规则；`SelfCheck` 同步轨迹/拖拽/提示词断言与 manifest 21 case 断言。本机验证：`swift build` 通过，`swift run self-check` 715 项全过，manifest 可解码为 21 case，`bench/run.sh --help` 与 `python3 bench/arenabench/verify.py --help` 正常；未运行真实桌面 `drive` 对局与云端密钥，21-case 真实基线留待后续优化轮次补。
 
 - fullbench 公开 12-case 第二轮优化回测（2026-12-21，同一环境 `./bench/run.sh --full-only --mode drive --yes`）：基线 6/12、`falseDone=1`，优化后 **8/12 通过、`falseDone=0`、无回归**。通过：`osw-flightaware-top-topic`（`done` 3 步 6.4 s）、`osw-preview-darken-photo`（`no_progress` 8 步 11.0 s，`verify ok`）、`osw-preview-boost-saturation`（`no_progress` 9 步 12.8 s，`verify ok`）、`osw-textedit-replace-text`（`exhausted` 15 步 21.1 s，`verify ok`）、`osw-secret-path-clipboard`（`done` 6 步 10.6 s，fresh Terminal 下重新执行 `mdfind -name` 与 `printf | pbcopy`）、`osw-force-quit-textedit`（`done` 2 步 6.3 s）、`macbench-finder-batch-rename`（`done` 4 步 10.2 s）、`macbench-finder-compress-folder`（`done` 3 步 8.2 s）。失败 4 个：`osw-numbers-unique-names`（`exhausted` 20 步 32.7 s，`verify failed`）、`osw-numbers-time-product`（`exhausted` 20 步 32.2 s，`verify failed`）、`osw-numbers-netincome`（`no_progress` 20 步 63.6 s，`verify failed`）、`osw-authors-table`（`no_progress` 6 步 20.3 s，`verify failed`）。本轮定位的跨 case 污染：Terminal 窗口不重置会让上一个 case 的 `secret.docx` 路径或 `command not found`/未闭合 `for` 续行提示留在回滚缓冲里，`open "终端"` 在 Terminal 未运行时也因只按英文 `.app` 名匹配而返回 `open_not_found`；因此所有 case 的 `setup` 关闭 Terminal 全部窗口并 `pkill -9 -x Terminal`，`OpenTarget` 增加本地化系统应用别名（`终端`/`Terminal` 等）。优化项：system 规则补充每一步必须有界面动作、勿连续 `say`、终端先看当前输入行（空行勿按 `ctrl+u`，续行提示先 `ctrl+c`，整条命令同一步 `type` + `press enter`）、PDF 用 `PDFKit` JXA 或「预览」、TextEdit `cmd+s` 与查找替换收尾、Numbers 用 `osascript export front document ... as Microsoft Excel` 导出覆盖原 `.xlsx`、新建工作表用「插入」>「工作表」、合计用公式、时长按天换算；`Loop` 把只有 `say` 的步计入静默步；`done` 校验要求本地文件保存/导出证据，`Numbers` 任务拒绝仅 `cmd+s` 的完成并在 `xlsx`/`excel` 任务的校验驳回提示中附加导出命令；`PromptChecks` / `LoopChecks` / `ConfigChecks` 同步，自检 612 项。中途尝试把 `loop.max_actions_per_step` 默认 3 提到 6，未带来通过率收益且改变了既有截断语义，已回退为 3；Numbers 三例仍失败在模型不切换到终端执行导出、公式报错后反复点单元格、新建工作表与求和路径不完整；`authors-table` 在终端只输出 `say` 计划被静默步守卫提前终止，属于模型规划能力限制，未改 verify 或任务文本。
 - fullbench 公开 12-case 第四轮定向优化复测（2026-12-21，`drive`）：针对上轮失败的 4 个 case（三个 Numbers 与 `authors-table`）尝试修改 system 规则（`.xlsx` 走终端批处理、PDF 用 `grep -B2 -A2 -E '@|University|Tencent|Institute'` 过滤并按行拼接花括号邮箱、单行 `awk` 求和、导出路径固定到 `~/Desktop/skydive-bench`）、放宽只输出 `say` 的静默步阈值（3 → 6）以及所有 case `setup` 增加 `osascript quit saving no` 清理 Terminal。单 case 冒烟 4 个仍全部失败：`osw-numbers-unique-names` `exhausted` 20 步（把结果写到 C 列而非 D 列、`Keira Daily` 拼成 `Keira Dally`、未导出）；`osw-numbers-time-product` `no_progress` 12 步（第 1 行表头全是 `missing value` 后连续 6 次只输出 `say`）；`osw-numbers-netincome` `exhausted` 20 步（建 Sheet2 语法错误后误建新文档，未写汇总）；`osw-authors-table` `exhausted` 30 步（PDFKit JXA 命令含换行被 `type` 截断，反复 `cmd+k`/重读未生成 xlsx）。4 个失败 case 无一通过，判定本轮 Prompt / Loop / manifest 改动无提升，已全部回退；保留 `OpenTarget` 激活等待（打开应用后等目标 PID 成为前台）与 `verify.py` 对 Numbers 带标题行导出布局的兼容。回退后全量复跑 `./bench/run.sh --full-only --mode drive --yes`：**8/12 通过、`falseDone=0`、无回归**（通过：`osw-flightaware-top-topic` `done` 3 步 8.4 s、`osw-preview-darken-photo` `no_progress` 8 步 14.6 s `verify ok`、`osw-preview-boost-saturation` `done` 4 步 9.9 s、`osw-textedit-replace-text` `exhausted` 15 步 23.9 s `verify ok`、`osw-secret-path-clipboard` `done` 6 步 12.7 s、`osw-force-quit-textedit` `done` 7 步 23.0 s、`macbench-finder-batch-rename` `done` 4 步 9.2 s、`macbench-finder-compress-folder` `done` 3 步 11.5 s；失败 4 个仍为三个 Numbers 与 `authors-table`，均为 `exhausted`/`no_progress` + `verify failed`）；`cd client && swift run self-check` 629 项通过。
@@ -587,3 +636,4 @@ bench 不设绝对通过线：不同机器、不同服务端负载下延迟会�
 | 2026-12-22 | v0.7：fullbench manifest 9 → 19 个 case（新增 10 个 OSWorld `test_all` 用例，覆盖 `os`、`libreoffice_writer`、`chrome`、`gimp` 域）；`verify.py` 扩为 19 个子命令；新增 `fixtures/osworld/` 与 `fixtures/web/` 本地 fixture；§6 case 表、OSWorld 适配说明、`verify` 清单与状态断言固定做法同步；新增 `docs/fullbench-cases.md` 分类与覆盖矩阵文档；§9 记录离线验证 | 需要更多任务覆盖 OSWorld 缺失域（原生 OS、Writer、Chrome 非配置类任务）并建立可追溯的用例分类与覆盖台账，便于后续 fullbench 优化与扩展 |
 | 2026-12-22 | §9 追加 fullbench 第八轮 19-case 基线 11/19、优化项（`AX.swift` 浏览器按窗口过滤与焦点窗口、`Prompt.swift` Chrome/TextEdit/终端/作者表规则、`PromptChecks`）与相同命令回测 16/19、`falseDone=0`、失败 3 例；§10 本行 | 本轮回测提升 5 个通过且无回归，按流程保留优化并记录根因与未解决项 |
 | 2026-12-28 | 将 fullbench 更名为 arenabench：`bench/fullbench/` → `bench/arenabench/`、`docs/fullbench-cases.md` → `docs/arenabench-cases.md`、`FullBench*` Swift 类型与 `FullBenchRunner.swift` → `ArenaBench*` / `ArenaBenchRunner.swift`；CLI `bench --full` → `bench --arena` 并移除旧入口；`bench/run.sh --full-only` → `--arena-only`；§1–§8 契约、示例与 `AGENTS.md`、`docs/client-skeleton.md`、`docs/server-skeleton.md` 同步，清理过期 fullbench 引用；顺带修正 §3.1/§5.1 `prompt.*` 默认值与 §5.2 `/readyz` 预检仅适用于 local 端点 | bench 明确分为 stepbench（单步）与 arenabench（完整任务）两个套件并统一命名，旧名称不再保留 |
+| 2026-12-28 | v0.9：整合 `arena-restore` 备份的 21-case arena 与视觉任务到 arenabench 命名：manifest 21 case（19 完整任务 + `arena-a1-cups-l1` + `arena-a2-penguin-l1`）、`vendor/` 原版页面与 `serve.py` 桥接保留、`verify.py` 增加 `cups` / `penguin` 与顶层 `--help`；新增 §3.3 视觉任务章节，§1/§3.2/§4.1/§5/§5.3/§6/§7/§8/§9 同步；`AGENTS.md` 目录与文档表同步 | 为后续 arenabench 优化提供包含视觉游戏用例的统一基座分支，视觉任务资产与校验契约需要固化到文档 |

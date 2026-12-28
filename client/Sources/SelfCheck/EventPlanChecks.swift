@@ -29,6 +29,25 @@ func eventPlanChecks() {
     check.expectEqual(drags.last?.x, 80.5, "drag last")
     check.expectEqual(drag.last?.kind, OSEvent.Kind.mouseUp, "drag release")
 
+    var heldCurve = HeldState()
+    let curve = plan(Action(verb: .drag, target: Target.point(Point(0, 0)),
+                            to: Point(80, 0), via: [Point(40, 40)]), &heldCurve)
+    let curveDrags = curve.filter { $0.kind == .mouseDrag }
+    check.expectEqual(curveDrags.count, 12, "curve drag steps")
+    check.expectEqual(curveDrags[5].x, 40.5, "curve waypoint x")
+    check.expectEqual(curveDrags[5].y, 40.5, "curve waypoint y")
+    check.expectEqual(curveDrags.last?.x, 80.5, "curve end x")
+    check.expectEqual(curveDrags.last?.y, 0.5, "curve end y")
+    check.expectEqual(curve.filter { $0.kind == .mouseDown }.count, 1, "curve single press")
+    check.expectEqual(curve.filter { $0.kind == .mouseUp }.count, 1, "curve single release")
+    check.expectEqual(curve.first?.kind, OSEvent.Kind.mouseMove, "curve move first")
+
+    var heldDegenerate = HeldState()
+    let degenerate = plan(Action(verb: .drag, target: Target.point(Point(10, 10)),
+                                 to: Point(10, 10), via: [Point(10, 10)]), &heldDegenerate)
+    check.expectEqual(degenerate.filter { $0.kind == .mouseDrag }.count, 0, "zero-length drag emits no samples")
+    check.expectEqual(degenerate.last?.kind, OSEvent.Kind.mouseUp, "zero-length drag still releases")
+
     var heldScroll = HeldState()
     let scroll = plan(Action(verb: .scroll, target: Target.point(Point(5, 5)), dy: 300), &heldScroll)
     check.expectEqual(scroll.map(\.kind), [.mouseMove, .scroll], "scroll kinds")

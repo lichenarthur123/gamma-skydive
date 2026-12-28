@@ -665,7 +665,9 @@ public final class Loop {
     }
 
     /// Coarse identity of an attempt: verb, the element's role and label, keys
-    /// and text. Element numbers and pixel coordinates are left out on purpose.
+    /// and text. Element numbers are left out on purpose; pixel coordinates are
+    /// kept for coordinate-addressed actions, since drawing several strokes at
+    /// different points is a different attempt even though the verb repeats.
     /// Scroll identity is its dy, so different targets with the same direction
     /// still count as one repeated attempt.
     private func intentSignature(_ action: Action, table: ElementTable) -> String {
@@ -676,6 +678,9 @@ public final class Loop {
         if let n = action.elementNumber, let e = table.resolve(n) {
             let name = e.label.isEmpty ? String(e.value.prefix(40)) : e.label
             parts.append("\(e.role)|\(name)")
+        } else if case .point(let p)? = action.target {
+            let pts = [p] + action.via + (action.to.map { [$0] } ?? [])
+            parts.append(pts.map { "\($0.x),\($0.y)" }.joined(separator: "->"))
         }
         if let keys = action.keys, !keys.isEmpty {
             parts.append(keys.joined(separator: "+"))

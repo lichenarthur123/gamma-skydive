@@ -32,12 +32,14 @@ public struct Action: Equatable, Sendable {
     public var keys: [String]?
     public var dy: Int?
     public var to: Point?
+    /// Intermediate waypoints visited between `target` and `to` (drag only).
+    public var via: [Point]
     public var ms: Int?
     public var label: String?
 
     public init(verb: Verb, target: Target? = nil, button: MouseButton? = nil, count: Int? = nil,
                 text: String? = nil, keys: [String]? = nil, dy: Int? = nil, to: Point? = nil,
-                ms: Int? = nil, label: String? = nil)
+                via: [Point] = [], ms: Int? = nil, label: String? = nil)
     {
         self.verb = verb
         self.target = target
@@ -47,6 +49,7 @@ public struct Action: Equatable, Sendable {
         self.keys = keys
         self.dy = dy
         self.to = to
+        self.via = via
         self.ms = ms
         self.label = label
     }
@@ -87,6 +90,9 @@ public struct Action: Equatable, Sendable {
         case .element(let n): parts.append("#\(n)")
         case .point(let p): parts.append("\(p.x) \(p.y)")
         case nil: break
+        }
+        if verb == .drag {
+            for p in via { parts.append("\(p.x) \(p.y)") }
         }
         if let to { parts.append("\(to.x) \(to.y)") }
         if let button, verb == .click { parts.append(button.rawValue) }
@@ -284,10 +290,18 @@ public enum LineParser {
             guard rest.isEmpty else { throw ParseError.badArguments("trailing tokens") }
             return Action(verb: .move, target: t)
         case .drag:
-            guard tokens.count == 4 else { throw ParseError.badArguments("drag needs x1 y1 x2 y2") }
-            let a = Point(try int(tokens[0]), try int(tokens[1]))
-            let b = Point(try int(tokens[2]), try int(tokens[3]))
-            return Action(verb: .drag, target: .point(a), to: b)
+            guard tokens.count >= 4, tokens.count % 2 == 0 else {
+                throw ParseError.badArguments("drag needs x1 y1 x2 y2 [x3 y3 ...]")
+            }
+            var points: [Point] = []
+            for i in stride(from: 0, to: tokens.count, by: 2) {
+                points.append(Point(try int(tokens[i]), try int(tokens[i + 1])))
+            }
+            guard points.count <= maxDragPoints else {
+                throw ParseError.badArguments("drag supports at most \(maxDragPoints) points")
+            }
+            return Action(verb: .drag, target: .point(points[0]), to: points.last,
+                          via: Array(points.dropFirst().dropLast()))
         case .scroll:
             let (t, rest) = try target(tokens)
             var tail = rest
@@ -370,6 +384,8 @@ public enum LineParser {
         }
     }
 
+    public static let maxDragPoints = 32
+
     public static let knownKeys: Set<String> = {
         var keys: Set<String> = ["return", "enter", "tab", "escape", "esc", "space", "delete", "backspace",
                                  "up", "down", "left", "right", "home", "end", "pageup", "pagedown",
@@ -395,6 +411,7 @@ public enum LineParser {
             break
         }
         if let to = action.to, !check(to) { return .failure(.pointOutOfBounds) }
+        for p in action.via where !check(p) { return .failure(.pointOutOfBounds) }
         if let count = action.count, !(1...3).contains(count) { return .failure(.badCount) }
         if let text = action.text, text.count > 2000 { return .failure(.textTooLong) }
         if action.verb == .select {

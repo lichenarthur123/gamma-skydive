@@ -107,6 +107,8 @@ public enum KeyFlags {
 
 public enum EventPlanner {
     public static let scrollPxPerLine = 40
+    /// Maximum screenshot distance between two mouse-drag samples.
+    public static let dragStepPx = 10.0
     public static let typeChunk = 20
 
     /// Translate one action into OS events. Element and text targets must be
@@ -145,20 +147,29 @@ public enum EventPlanner {
 
         case .drag:
             guard case .point(let a)? = action.target, let b = action.to else { return [] }
-            let ga = global(a)
-            let gb = global(b)
+            let pts = [a] + action.via + [b]
+            let gpts = pts.map { global($0) }
             var evs = [
-                OSEvent(.mouseMove, x: ga.0, y: ga.1, flags: f),
-                OSEvent(.mouseDown, x: ga.0, y: ga.1, flags: f),
+                OSEvent(.mouseMove, x: gpts[0].0, y: gpts[0].1, flags: f),
+                OSEvent(.mouseDown, x: gpts[0].0, y: gpts[0].1, flags: f),
                 OSEvent(.sleep, ms: 50),
             ]
-            let steps = 8
-            for i in 1...steps {
-                let t = Double(i) / Double(steps)
-                evs.append(OSEvent(.mouseDrag, x: ga.0 + (gb.0 - ga.0) * t, y: ga.1 + (gb.1 - ga.1) * t, flags: f))
-                evs.append(OSEvent(.sleep, ms: 12))
+            for i in 1..<pts.count {
+                let dx = Double(pts[i].x - pts[i - 1].x)
+                let dy = Double(pts[i].y - pts[i - 1].y)
+                let dist = (dx * dx + dy * dy).squareRoot()
+                guard dist > 0 else { continue }
+                let steps = max(1, Int((dist / dragStepPx).rounded(.up)))
+                let p0 = gpts[i - 1]
+                let p1 = gpts[i]
+                for s in 1...steps {
+                    let t = Double(s) / Double(steps)
+                    evs.append(OSEvent(.mouseDrag, x: p0.0 + (p1.0 - p0.0) * t, y: p0.1 + (p1.1 - p0.1) * t, flags: f))
+                    evs.append(OSEvent(.sleep, ms: 12))
+                }
             }
-            evs.append(OSEvent(.mouseUp, x: gb.0, y: gb.1, flags: f))
+            let end = gpts[gpts.count - 1]
+            evs.append(OSEvent(.mouseUp, x: end.0, y: end.1, flags: f))
             return evs
 
         case .scroll:

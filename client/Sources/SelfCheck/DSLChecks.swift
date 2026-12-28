@@ -43,6 +43,16 @@ func dslChecks() {
     let drag = parse("drag 100 200 400 500")
     check.expectEqual(drag?.target, Target.point(Point(100, 200)), "drag from")
     check.expectEqual(drag?.to, Point(400, 500), "drag to")
+    check.expectEqual(drag?.via, [], "straight drag has no waypoints")
+
+    let curve = parse("drag 100 200 150 150 250 150 300 200")
+    check.expectEqual(curve?.target, Target.point(Point(100, 200)), "curve drag from")
+    check.expectEqual(curve?.via, [Point(150, 150), Point(250, 150)], "curve drag waypoints")
+    check.expectEqual(curve?.to, Point(300, 200), "curve drag to")
+    check.expectEqual(curve?.line, "drag 100 200 150 150 250 150 300 200", "curve drag line")
+    check.expect(parse("drag 1 2 3 4 5") == nil, "odd drag")
+    check.expect(parse("drag 1 2 3 4 " + String(repeating: "1 1 ", count: 31)) == nil, "drag over 32 points")
+    check.expect(parse("drag 1 2 3 4 " + String(repeating: "1 1 ", count: 30)) != nil, "drag at 32 points")
 
     check.expectEqual(parse("scroll #5 dy -300")?.dy, -300, "scroll element")
     check.expectEqual(parse("scroll 640 360 240")?.dy, 240, "scroll point")
@@ -106,6 +116,15 @@ func dslChecks() {
         check.expect(true, "")
     } else {
         check.expect(false, "out of bounds accepted")
+    }
+
+    let badVia = Action(verb: .drag, target: Target.point(Point(10, 10)),
+                        to: Point(20, 20), via: [Point(2000, 10)])
+    if case .failure(.pointOutOfBounds) = LineParser.validate(badVia, caps: caps,
+                                                              imageWidth: 1280, imageHeight: 831) {
+        check.expect(true, "")
+    } else {
+        check.expect(false, "via out of bounds accepted")
     }
 
     let uncapped = Action(verb: .click, target: Target.element(1))

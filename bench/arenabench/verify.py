@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""State assertions for the public-benchmark-derived arenabench cases.
+"""State assertions for the arenabench suite (full-task cases and visual games).
 
 Only the Python standard library is used; images are decoded through macOS
 `sips` and xlsx files are read directly from their OOXML zip containers.
 Usage: python3 verify.py <check-name>
+       python3 verify.py cups|penguin [options]
 """
 
+import argparse
 import ast
 import json
 import os
@@ -972,7 +974,102 @@ CHECKS = {
     "webpage-pdf": check_webpage_pdf,
 }
 
+# ---------------------------------------------------------------- Skydive-Arena visual tasks
+
+ARENA_DEFAULT_RESULT = "~/Library/Caches/gamma-skydive-arena/result.json"
+
+
+def arena_fail(message):
+    print(message)
+    sys.exit(1)
+
+
+def arena_load(path):
+    path = os.path.abspath(os.path.expanduser(path))
+    if not os.path.exists(path):
+        arena_fail(f"no result file: {path} (the task did not finish)")
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            return json.load(handle)
+    except Exception as error:  # noqa: BLE001
+        arena_fail(f"invalid result file {path}: {error}")
+
+
+def arena_check_identity(data, task, args):
+    if data.get("id") != task:
+        arena_fail(f"wrong task: {data.get('id')!r} != {task!r}")
+    if args.level is not None and data.get("level") != args.level:
+        arena_fail(f"wrong level: {data.get('level')!r} != {args.level}")
+    if args.seed:
+        seed = data.get("seedBase", data.get("seed"))
+        if seed not in (args.seed, "C:" + args.seed):
+            arena_fail(f"wrong seed: {seed!r} != {args.seed!r}")
+
+
+def arena_verify_cups(data, args):
+    arena_check_identity(data, "cups", args)
+    player = data.get("player") or {}
+    if player.get("type") != "agent":
+        arena_fail(f"player is {player.get('type')!r}, expected 'agent'")
+    if data.get("mode") != "drill":
+        arena_fail(f"mode is {data.get('mode')!r}, expected 'drill'")
+    summary = data.get("metrics") or {}
+    rounds = summary.get("rounds")
+    correct = summary.get("correct")
+    if rounds != 5:
+        arena_fail(f"incomplete run: rounds={rounds}, expected 5")
+    if not isinstance(correct, int) or correct < args.min_correct:
+        arena_fail(f"cups accuracy too low: correct={correct}/{rounds}, need >= {args.min_correct}")
+    print(f"arena cups ok: score={data.get('score')}/{data.get('max')} "
+          f"correct={correct}/{rounds} follow={summary.get('follow')} "
+          f"medianRtMs={summary.get('medianRtMs')}")
+
+
+def arena_verify_penguin(data, args):
+    arena_check_identity(data, "penguin", args)
+    if data.get("player") != "agent":
+        arena_fail(f"player is {data.get('player')!r}, expected 'agent'")
+    if not data.get("pass"):
+        arena_fail(f"penguin did not reach the igloo: score={data.get('score')} "
+                   f"metrics={data.get('metrics')}")
+    if args.min_score is not None and (data.get("score") or 0) < args.min_score:
+        arena_fail(f"penguin score {data.get('score')} < {args.min_score}")
+    metrics = data.get("metrics") or {}
+    print(f"arena penguin ok: score={data.get('score')}/1000 "
+          f"time={metrics.get('用时', metrics.get('Time'))} "
+          f"ink={metrics.get('墨水消耗', metrics.get('Ink used'))} "
+          f"splashes={metrics.get('落水', metrics.get('Splashes'))}")
+
+
+def arena_main(argv):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("task", choices=["cups", "penguin"])
+    parser.add_argument("--result", default=ARENA_DEFAULT_RESULT)
+    parser.add_argument("--level", type=int, default=1)
+    parser.add_argument("--seed", default="bench-arena-v1")
+    parser.add_argument("--min-correct", type=int, default=3)
+    parser.add_argument("--min-score", type=int)
+    args = parser.parse_args(argv)
+    data = arena_load(args.result)
+    if args.task == "cups":
+        arena_verify_cups(data, args)
+    else:
+        arena_verify_penguin(data, args)
+    return 0
+
+
+def usage():
+    print("usage: python3 verify.py <check-name>")
+    print("       python3 verify.py cups|penguin [options]")
+    print("check names: " + ", ".join(CHECKS))
+
+
 if __name__ == "__main__":
+    if len(sys.argv) == 2 and sys.argv[1] in ("-h", "--help"):
+        usage()
+        sys.exit(0)
+    if len(sys.argv) >= 2 and sys.argv[1] in ("cups", "penguin"):
+        sys.exit(arena_main(sys.argv[1:]))
     if len(sys.argv) != 2 or sys.argv[1] not in CHECKS:
         sys.exit(2)
     sys.exit(CHECKS[sys.argv[1]]())
