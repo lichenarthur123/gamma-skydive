@@ -1,5 +1,7 @@
+import CoreGraphics
 import Foundation
 import GammaSkydiveCore
+import ImageIO
 
 func promptChecks() {
     let caps = Verb.allCases.map(\.rawValue).sorted()
@@ -12,8 +14,20 @@ func promptChecks() {
     check.expect(system.contains("move #N"), "system explains move")
     check.expect(system.contains("drag x1 y1 x2 y2"), "system explains drag")
     check.expect(system.contains("drag 可带中间点"), "system explains drag waypoints")
+    check.expect(!system.contains("drag 450 600 520 470 640 430 760 470 850 600"),
+                 "system drops fixed numeric drag example")
     check.expect(system.contains("全部放在同一条 drag 里"), "system explains one-stroke curved drag")
     check.expect(system.contains("起笔点与收笔点的 y 都要与雪地表面齐平"), "system explains bank height for drawn bridge")
+    check.expect(system.contains("按最新截图重新对齐雪面高度和缺口两岸"),
+                 "system realigns with latest screenshot after falling")
+    check.expect(system.contains("先按 Z 撤销最后一条"), "system keeps undo-and-redraw rule")
+    check.expect(!system.contains("再把弧线画得更高"), "system no longer encourages higher arc after falling")
+    check.expect(system.contains("不要一味把弧线画得更高"), "system warns against blindly raising arc")
+    check.expect(system.contains("截图到动作执行之间有延迟"), "system explains screenshot-to-action latency")
+    check.expect(system.contains("不要把旧截图的像素位置直接照搬"),
+                 "system forbids reusing stale screenshot coordinates")
+    check.expect(system.contains("当附图带坐标网格时，按网格刻度读取/换算目标坐标"),
+                 "system explains coordinate grid reading")
     check.expect(system.contains("focus #N"), "system explains focus")
     check.expect(system.contains("point #N"), "system explains point")
     check.expect(system.contains("done \""), "system explains done")
@@ -134,6 +148,46 @@ func promptChecks() {
                                           history: history, notes: "note", image: image,
                                           prompt: Config.Prompt(), temperature: 0)
     check.expectEqual(retry.temperature, 0, "step request temperature override")
+
+    if let sample = makeTestJPEG(width: 250, height: 180) {
+        let offRequest = PromptBuilder.stepRequest(task: "test", caps: caps, elements: elements,
+                                                   history: history, notes: "note", image: sample,
+                                                   prompt: Config.Prompt())
+        if case .parts(let parts) = offRequest.messages[1].content {
+            check.expectEqual(parts[1].imageURL?.url,
+                              "data:image/jpeg;base64,\(sample.base64EncodedString())",
+                              "coordinate grid off keeps image bytes unchanged")
+        } else {
+            check.expect(false, "coordinate grid off content not parts")
+        }
+
+        var gridPrompt = Config.Prompt()
+        gridPrompt.coordinateGrid = true
+        let onRequest = PromptBuilder.stepRequest(task: "test", caps: caps, elements: elements,
+                                                  history: history, notes: "note", image: sample,
+                                                  prompt: gridPrompt)
+        if case .parts(let parts) = onRequest.messages[1].content,
+           let url = parts[1].imageURL?.url,
+           let comma = url.firstIndex(of: ","),
+           let encoded = Data(base64Encoded: String(url[url.index(after: comma)...]))
+        {
+            check.expect(url.hasPrefix("data:image/jpeg;base64,"),
+                         "coordinate grid keeps jpeg data url")
+            check.expect(encoded != sample, "coordinate grid overlays image")
+            if let size = jpegSize(encoded) {
+                check.expectEqual(size.width, 250, "coordinate grid keeps image width")
+                check.expectEqual(size.height, 180, "coordinate grid keeps image height")
+            } else {
+                check.expect(false, "coordinate grid output decodable jpeg")
+            }
+        } else {
+            check.expect(false, "coordinate grid request image not decodable")
+        }
+        check.expectNil(ScreenshotGrid.overlay(jpeg: Data([0xFF, 0xD8, 0x00])),
+                        "coordinate grid rejects invalid jpeg")
+    } else {
+        check.expect(false, "test jpeg generation failed")
+    }
 
     if let data = try? JSONEncoder().encode(request),
        let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -269,4 +323,30 @@ func verifyChecks() {
     check.expectNil(VerifyParser.parse("   \n "), "verify empty")
     check.expectNil(VerifyParser.parse("garbage response"), "verify garbage")
     check.expectNil(VerifyParser.parse("okay \"x\""), "verify unknown verdict word")
+}
+
+private func makeTestJPEG(width: Int, height: Int) -> Data? {
+    guard let context = CGContext(data: nil, width: width, height: height,
+                                  bitsPerComponent: 8, bytesPerRow: width * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { return nil }
+    context.setFillColor(CGColor(red: 0.85, green: 0.9, blue: 0.95, alpha: 1))
+    context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+    guard let image = context.makeImage() else { return nil }
+    let output = CFDataCreateMutable(nil, 0)!
+    guard let destination = CGImageDestinationCreateWithData(
+        output, "public.jpeg" as CFString, 1, nil
+    ) else { return nil }
+    CGImageDestinationAddImage(destination, image,
+                               [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+    guard CGImageDestinationFinalize(destination) else { return nil }
+    return output as Data
+}
+
+private func jpegSize(_ data: Data) -> (width: Int, height: Int)? {
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+          let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+    else { return nil }
+    return (image.width, image.height)
 }
