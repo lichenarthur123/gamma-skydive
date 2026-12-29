@@ -21,6 +21,38 @@ func promptChecks() {
                  "system encourages optional scoring and bonus goals")
     check.expect(system.contains("不影响必选目标完成的前提下"),
                  "system bounds optional goal attempts by required goals")
+    check.expect(system.contains("一次 type 只输入一条单行命令"),
+                 "system explains terminal single-line command")
+    check.expect(system.contains("不要用多行 heredoc 或带换行的脚本"),
+                 "system forbids multiline terminal scripts")
+    check.expect(system.contains("先读终端当前输出再换一种方法"),
+                 "system explains terminal failure recovery")
+    check.expect(system.contains("不要原样重复同一条命令"),
+                 "system forbids repeating failing terminal command")
+    check.expect(system.contains("先用 ls 或 mdfind -name 确认真实路径"),
+                 "system requires confirming real file paths")
+    check.expect(system.contains("不要使用臆测路径"),
+                 "system forbids guessed file paths")
+    check.expect(system.contains("say 只是会话笔记，不代表任何界面或文件结果"),
+                 "system clarifies say is notes only")
+    check.expect(system.contains("未实际产出并验证文件前不得输出 done"),
+                 "system blocks done before file output")
+    check.expect(system.contains("不得用 say 代替写文件"),
+                 "system forbids say as file-writing substitute")
+    check.expect(system.contains("打开字体或选项面板后如果列表很长"),
+                 "system explains long font or option panel lists")
+    check.expect(system.contains("用键盘输入或搜索定位目标项"),
+                 "system explains locating panel items via keyboard or search")
+    check.expect(system.contains("不要反复滚动或盲点坐标"),
+                 "system forbids blind scrolling and clicking in panels")
+    check.expect(system.contains("连续两步结果没有变化或连续失败时"),
+                 "system explains repeated failure self-correction")
+    check.expect(system.contains("改键盘、改菜单、改终端"),
+                 "system suggests switching input methods on repeated failure")
+    check.expect(system.contains("不要原样重发同一个动作"),
+                 "system forbids resending identical action")
+    check.expect(system.contains("不要输出空响应"),
+                 "system forbids empty responses")
     for word in ["雪地", "落水", "企鹅", "墨水", "画布", "拱形桥", "缺口", "鱼", "小鱼"] {
         check.expect(!system.contains(word), "system avoids case-specific word: \(word)")
         check.expect(!PromptBuilder.verifyText(task: "t", actions: ["click #1"]).contains(word),
