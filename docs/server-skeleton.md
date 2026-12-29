@@ -324,13 +324,15 @@ data: [DONE]
 服务端不再装配提示词。客户端在 `PromptBuilder`（`client/Sources/GammaSkydiveCore/Prompt.swift`）中构造 `messages`，经 `POST /v1/chat/completions` 发送：
 
 - `system`：固定规则、动作 DSL 语义、`caps`；固定规则含通用目标优化规则（任务文本提及评分、等级、排名、可选收集物/加分项或要求高分时，在完成全部必选要求的前提下主动争取可选加分与额外目标、优化结果质量，不只满足最低通过条件；尝试可选目标有失败风险时不影响必选目标，措辞通用、不含具体 case 名词）；固定规则另含通用终端、文件产出、长面板与重复失败自纠错约束（终端一次一条单行命令并先确认真实路径、命令失败先读输出再换方法；`say` 仅是会话笔记，须实际产出并验证文件后才能 `done`；长列表字体/选项面板用键盘或搜索定位、或在终端一次完成；每步输出动作、连续两步无变化时换一种方式、不原样重发，措辞通用且不含具体 case 或文件名）
-- `user`：`content` 数组 = 文本（任务 + `[elements]` + `[history]` + `[notes]`）+ 1 张 `image_url` 截图（data URL；客户端可在上传前按 `prompt.coordinate_grid=true` 与 `prompt.coordinate_grid_interval` 叠加坐标网格，宽高与坐标系不变，服务端原样转发）；`[notes]` 可含客户端 arenabench 事件日志生成的观察注记（如 `观察：游戏事件：…`），服务端按普通文本原样转发
+- `user`：`content` 数组 = 文本（任务 + `[elements]` + `[history]` + `[notes]`）+ 1 张 `image_url` 截图（data URL；客户端可在上传前按 `prompt.coordinate_grid=true` 与 `prompt.coordinate_grid_interval` 叠加坐标网格，宽高与坐标系不变，服务端原样转发）；`[notes]` 可含客户端 arenabench 事件日志生成的观察注记（如 `观察：游戏事件：…`）与客户端本地的帧间变化观察注记（`loop.frame_diff_observation=true` 时如 `观察：与上一帧相比，画面变化区域：1) x=… y=… w=… h=…`），服务端按普通文本原样转发
 - `[elements]` 由客户端生成：除当前窗口/焦点窗口控件外，客户端还会在末尾追加应用菜单栏顶层项（`menubaritem`）与已展开菜单项（`menuitem`）；服务端按普通文本原样转发，白名单字段与请求结构不变
 - 请求参数：`temperature=0.1`、`top_p=0.9`、`max_tokens=512`、`stream=true`、`stream_options.include_usage=true`、`chat_template_kwargs.enable_thinking=<prompt.thinking>`（默认 `false`；`done` 校验恒为 `false`）、`guided_grammar=ActionsGrammar.ebnf`
 
 字段定义、截断规则与请求示例见 `docs/client-skeleton.md` §4.3、§6。
 
 客户端本地另有可选配置 `loop.drift_compensation`（bool，默认 `false`）与 `loop.drift_compensation_max_px`（默认 400）：仅在坐标动作交给客户端执行器前，用最新本地帧与模型帧做灰度平移匹配并修正客户端执行坐标；不改变上行 `messages`、图像、请求字段或服务端 API 契约，服务端无感知（详见 `docs/client-skeleton.md` §6、§10）。
+
+客户端本地另有可选配置 `loop.frame_diff_observation`（bool，默认 `false`）：开启后客户端在每步构造动作生成请求前，把上一步模型帧与当前帧的灰度变化区域（缩图最长边 160 px、8 px 网格、阈值 12/255、最多 3 个区域，当前帧截图坐标）格式化为 `与上一帧相比，画面变化区域：1) x=… y=… w=… h=…；…` 或 `与上一帧相比，画面基本无变化`，以 `观察：<文本>` 并入 `[notes]`（与事件观察合并）；仅改变 `user` 消息 `[notes]` 纯文本内容，不改变跨端 API 字段、请求结构、图片或白名单，服务端原样转发（详见 `docs/client-skeleton.md` §6、§10）。
 
 客户端本地另有可选配置 `loop.coordinate_refinement`（bool，默认 `false`）与 `loop.coordinate_refinement_radius`（int，默认 240，校验 100–600）：开启后对像素坐标动作（`click` / `double` / `right` / `move` 的 `x y` 形式，以及 `drag` 的起点与终点）在动作执行前额外发非流式坐标精修请求——单点动作 1 次，`drag` 起点与终点各 1 次并行（一次动作最多 2 次请求；多点 `drag` 的中间点不精修）；每次请求 `messages` 为一条 `system`（通用坐标核对规则，独立在 `CoordinateRefiner.swift`，不修改 `PromptBuilder.stepRules`）+ 一条 `user`（文本 + 1 张局部裁剪放大 JPEG），`temperature=0`、`max_tokens=32`、`chat_template_kwargs.enable_thinking=false`、`guided_grammar` 只允许 `keep` 或两个整数；服务端按普通 chat 请求原样透传，不改变跨端 API 字段、白名单与请求结构；默认关闭时不发该请求，行为与旧版一致（详见 `docs/client-skeleton.md` §4.3、§6、§10）。
 
@@ -653,3 +655,4 @@ WantedBy=multi-user.target
 | 2026-12-29 | §4.2 / §5.3 / §6 / §7 同步客户端坐标精修扩展到 `drag` 起点与终点：`loop.coordinate_refinement=true` 时 `drag`（含多点）两端各发 1 次非流式精修请求并并行发出（一次动作最多 2 次，单次请求仍为通用 system + user 文本 + 1 张局部裁剪放大图，采样参数与 `guided_grammar` 不变），中间点不精修，失败/超时按端点独立回退；跨端 API 字段、请求结构与白名单不变，服务端原样透传 | 客户端回测发现拖拽类动作未触发坐标精修，需在跨端文档同步新增调用点与并行请求语义 |
 | 2026-12-29 | §6 说明客户端 `[elements]` 末尾可含应用菜单栏顶层项与已展开菜单项（`menubaritem` / `menuitem`），仅在客户端本地 AX 提取；跨端 API 字段、请求结构与白名单不变 | 客户端元素表补菜单栏与已展开菜单项，服务端仅透传提示词文本 |
 | 2026-12-29 | §6 同步客户端 `stepRules` 新增的通用终端、文件产出、长面板与重复失败自纠错规则（终端一次一条单行命令并先确认路径、命令失败先读输出再换方法；`say` 仅是笔记、须实际产出并验证文件后才能 `done`；长列表面板用键盘/搜索定位或在终端一次完成；每步输出动作、连续两步无变化时换方式且不原样重发）；跨端 API 字段、请求结构与白名单不变，服务端原样转发 | 失败会话复盘显示模型在终端路径臆测与重复命令、重复点击无变化、只 `say` 不产出文件、长字体面板盲目点击与空响应等通用稳健性缺口，客户端补充应用级通用规则 |
+| 2026-12-29 | §6 注明客户端新增本地可选配置 `loop.frame_diff_observation`（默认 `false`）：开启后客户端把上一步与当前帧的变化区域以 `观察：与上一帧相比，…` 并入 `[notes]` 纯文本，不改变跨端 API 字段、请求结构、图片或白名单，服务端原样转发 | 客户端新增框架级帧间变化观察能力，仅本地提示词 notes 注入，无服务端改动 |

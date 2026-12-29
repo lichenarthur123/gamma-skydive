@@ -148,6 +148,7 @@ client/
       Prompt.swift           # prompt：动作生成与 done 校验的 messages 组装
       ScreenshotGrid.swift   # prompt：可选截图坐标网格叠加（CoreGraphics/ImageIO）
       DriftCompensator.swift # loop：坐标动作执行前的屏幕平移补偿（CoreGraphics/ImageIO）
+      FrameDiff.swift        # loop：帧间变化区域提取与文本观察（CoreGraphics/ImageIO）
       CoordinateRefiner.swift # loop：像素坐标动作（单点动作与 drag 首末点）执行前的局部放大二次确认（CoreGraphics/ImageIO）
       ActionsGrammar.swift   # prompt：动作 DSL 与校验 verdict 的 EBNF
       CompletionStream.swift # prompt：流式文本行缓冲（按 \n 切完整行、finish 处理）
@@ -192,7 +193,7 @@ client/
 | `input` | 动作 → `OSEvent` 纯规划、系统注入、按住状态与释放 | 是 |
 | `gate` | 允许/确认/拒绝规则 | 部分 |
 | `executor` | 鼠标键盘注入、稳定期 | 是 |
-| `loop` | 步进、终止、恢复；提示词组装、逐行解析、空回复重试、`done` 文本守卫与校验、`say` 笔记维护；可选坐标动作执行前局部放大二次确认与帧漂移补偿 | 否 |
+| `loop` | 步进、终止、恢复；提示词组装、逐行解析、空回复重试、`done` 文本守卫与校验、`say` 笔记维护；可选坐标动作执行前局部放大二次确认、帧漂移补偿与帧间变化观察 | 否 |
 | `session` | 状态、输入锁、断线续跑 | 否 |
 | `recorder` | JSONL 追加、回放 | 否 |
 | `shell` | 悬浮输入框与下拉进度/确认面板、全局快捷键、壳窗口截图与共享排除、面板位置记忆 | 是 |
@@ -382,7 +383,7 @@ ElementTable { id: string, frame_id: string, built_ts: int, elements: [Element] 
 |---|---|
 | `id` | 会话 ID |
 | `task` | 原始任务文本 |
-| `notes` | 会话笔记，≤ 800 字符；模型输出 `say "..."` 时整体更新为文本；客户端在检测到重复无效动作（含被拒绝的重复动作）、两步交替重复、纯 `wait` / `point` / `move` / `focus` 空转、当步只有 `say`、点到不可用元素、前台窗口变化或 `done` 校验驳回时，会在开头前置一条操作提示（含 `验证驳回：<原因>`、`结论自相矛盾：done 文本显示任务未达成（<命中词>）…`、`当前窗口：<title>`、键盘路径、禁止原样重发、下一步须输出界面动作与收尾/导出提醒）；arenabench 配置 `event_log` 时每步还会前置 `观察：游戏事件：…`（见 §6） |
+| `notes` | 会话笔记，≤ 800 字符；模型输出 `say "..."` 时整体更新为文本；客户端在检测到重复无效动作（含被拒绝的重复动作）、两步交替重复、纯 `wait` / `point` / `move` / `focus` 空转、当步只有 `say`、点到不可用元素、前台窗口变化或 `done` 校验驳回时，会在开头前置一条操作提示（含 `验证驳回：<原因>`、`结论自相矛盾：done 文本显示任务未达成（<命中词>）…`、`当前窗口：<title>`、键盘路径、禁止原样重发、下一步须输出界面动作与收尾/导出提醒）；arenabench 配置 `event_log` 时每步还会前置 `观察：游戏事件：…`（见 §6）；`loop.frame_diff_observation=true` 时从第二步起还会前置 `观察：与上一帧相比，画面变化区域：…` 或 `观察：与上一帧相比，画面基本无变化`（与事件观察合并为同一条 `观察：…`，见 §6） |
 | `step` | 当前步数 |
 | `history` | 最近 8 步的 `(a, r)` 文本：`a` 为动作原文加元素语义（如 `click #1 [button "保存" @820,78]`）；`r` 固定为 `ok` / `FAILED: <原因>`（含 `verify_failed`、`rejected_done`、`stream_error`）/ `DENIED: <规则>` / `DECLINED` / `parse_error: <细节>` / `BLOCKED: duplicate action ...`（重复守卫拒绝执行），动作后屏幕无变化时追加 `NO EFFECT: screen did not change` |
 | `input_lock` | 是否持有输入锁 |
@@ -541,6 +542,7 @@ def handle_line(line):
 - 历史写入给模型看的语义：动作原文后追加元素角色、标签与中心点（`click #1 [button "保存" @820,78]`），结果统一为 `ok` / `FAILED: <原因>` / `DENIED: <规则>` / `DECLINED` / `parse_error: <细节>`。字符串前缀是契约的一部分，模型据此区分「没做」和「做了但失败」。
 - `say "..."` 更新 `session.notes` 为文本并 `emit("note: ...")`；不执行任何输入。
 - 观察钩子：`Loop.Deps.stepObservation`（可选 `() -> String?`，默认 `nil`）在每步构造 `prompt.step_request` 之前调用一次；返回内容去掉首尾空白后非空时，以 `观察：<文本>` 前置到 `session.notes`（走既有 `prepend`，与其它提示共用 800 字符上限），当步空回复重试复用同一 `baseRequest` 不再调用；返回 `nil` 或空白时 notes 不变。`stepObservation` 为 `nil` 时主循环行为与旧版完全一致。arenabench 用 `BenchEventLog` 按字节 offset 增量读取 manifest `event_log` 的新增完整行（末尾半行缓冲、截断/重建重置 offset），经 `BenchEvents.describe` / `BenchEvents.merge` 合并为 `游戏事件：…`，契约见 `docs/bench.md` §3.2/§3.3。
+- 帧间变化观察（`loop.frame_diff_observation`，默认 `false`）：开启后每步构造 `prompt.step_request` 之前，把上一步模型帧的 JPEG 与当前帧 JPEG 交给 `FrameDiff.compare`——两图各自解码并缩为最长边 160 px 的灰度位图（当前帧尺寸为准，旧帧按同尺寸重采样），按 `8 × 8` px 网格逐格计算平均绝对像素差，平均值 > 12（0–255）记为变化格，相邻变化格按 8 连通聚类为区域，按变化格数（面积）降序、同面积按平均差异降序排序，取最多 3 个区域并把行列范围映射回当前帧截图像素坐标（左上角原点，clamp 到帧内）；输出文本为 `与上一帧相比，画面变化区域：1) x=<x> y=<y> w=<w> h=<h>；2) …`，无变化格时输出 `与上一帧相比，画面基本无变化`（措辞通用，不含任何 case 文案）。第一步（无上一帧）不注入；上一帧或当前帧缺失/解码失败/尺寸无效时返回 `nil` 不阻塞；每步 `emit("frame_diff: <区域数>")`，跳过时 `emit("frame_diff: skip no_previous_frame|decode_failed")`。观察文本经 `prepend` 以 `观察：<文本>` 注入 `session.notes`：与 `stepObservation` 同时存在时按「事件观察；帧间观察」合并为同一条 `观察：…`（共用 800 字符上限），不会互相覆盖；当步空回复重试复用同一 `baseRequest` 不再计算。默认关闭时零开销、不额外解码、日志与提示词均与旧版完全一致。
 - 每步只上传一张图；历史只传文本。元素表在提示词中按 `prompt.max_elements`（默认 120）截断，超出时在元素块末尾标注总数。
 - 稳定期由变化门控判定：动作后调用 `capture.mark_action`，先保证距首个动作开始至少经过 `settle_quiet_ms`（避免应用尚未重绘就判定「无变化」），再等亮度网格连续 `settle_quiet_ms` 无变化，或到 `settle_max_ms` 上限，再取下一帧；不使用固定 sleep。
 - `done` 文本守卫（`DoneGuard.negativeConclusion(in:)`，先于 verify 执行，无论 `loop.verify_before_done` 是否开启都生效）：`done.text` 非空且命中明确表达目标未达成的确定性短语（中文：`未过关` / `没有过关` / `没过关` / `未通过` / `没通过` / `没有通过` / `未通关` / `未完成` / `没完成` / `没有完成` / `任务失败` / `通关失败` / `失败` / `超时` / `未达标` / `目标未达成` / `未达成` / `不满足要求` / `不符合要求` / `没成功` / `未成功` / `没有成功` / `0 分` / `0分` / `零分` / `未得分` / `游戏结束`（且同文无 `通关成功` / `已过关` / `任务完成` 等成功标记）；英文大小写不敏感：`not passed` / `did not pass` / `not pass` / `failed` / `failure` / `timeout` / `timed out` / `not completed` / `incomplete` / `unsucceeded` / `unsuccessful` / `game over without` / `not met` / `unmet` / `time limit exceeded` 等）时按 verify 驳回处理：不结束、不写 `session.status=done`、`emit("done guard: rejected (<命中词>)")`、历史追加 `FAILED: rejected_done`，`notes` 前置 `结论自相矛盾：done 文本显示任务未达成（<命中词>）。若确实未成功请输出 fail "原因"；若还能补救请继续动作，不要输出 done。`，`blockedDones++`（与 verify 驳回共用计数）；达到 `no_progress_limit` 次记录后以 `outcome=failed`、原因 `done rejected N times` 结束，否则记录本步并继续下一步。带否定前缀的正向语义不误伤（如 `全部完成`、`已通过验证`、`没有失败记录`、`已导出成功`、`没有超时`、`未出现超时`、`通关成功`、`No failures recorded`、`Verification passed`）；`done.text` 为 nil/空不触发守卫，走原有 verify 流程。
@@ -794,6 +796,7 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 | `loop.drift_compensation_max_px` | 400 | 漂移补偿单轴最大位移（0–1600 px），超过上限或位移低于 6 px 时放弃补偿 |
 | `loop.coordinate_refinement` | false | 像素坐标动作（`click` / `double` / `right` / `move` 的 `x y` 形式，以及 `drag` 的起点与终点；多点 `drag` 中间点 `via` 不精修）执行前裁剪局部放大图交给模型二次确认并修正坐标；`drag` 两端并行各发 1 次请求；默认关闭零开销、不额外发请求 |
 | `loop.coordinate_refinement_radius` | 240 | 坐标精修裁剪半窗 px（100–600）；裁剪窗口 `2×radius` 并 clamp 到帧内，放大最多 3 倍且长边 ≤ 1600 px |
+| `loop.frame_diff_observation` | false | 每步把上一步模型帧与当前帧的灰度变化区域（最长边 160 px 缩图、8 px 网格、阈值 12/255、最多 3 个区域）以 `观察：与上一帧相比，…` 注入 `session.notes`；默认关闭零开销 |
 | `gate.confirm` | `{}` | 按规则名覆盖确认：键为 `drag` / `batch` / `unknown_app` / `sensitive_text`，值为 `false` 表示该规则不再确认 |
 | `gate.max_clicks_per_sec` | 4 | — |
 | `log.dir` | `~/.gamma-skydive/sessions` | — |
@@ -863,7 +866,7 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 
 失败分类固定为四类，便于定位：定位错、理解错、执行错、验证错。
 
-自检：`cd client && swift run self-check` 跑纯逻辑检查（坐标换算、变化门控、元素表与 stale、DSL、动作文法与校验、提示词组装、截图坐标网格、坐标精修、`done` 文本守卫、漂移补偿、事件日志读取与观察注入、流式行缓冲、SSE 与 chunk 映射、配置与端点解析、基准评分、主循环），全绿时退出码 0；2026-12-29 为 1237 项通过。Command Line Tools 不带 XCTest，因此检查以普通可执行目标实现；迁移到 Xcode 后可平移为 XCTest。
+自检：`cd client && swift run self-check` 跑纯逻辑检查（坐标换算、变化门控、元素表与 stale、DSL、动作文法与校验、提示词组装、截图坐标网格、坐标精修、`done` 文本守卫、漂移补偿、帧间变化观察、事件日志读取与观察注入、流式行缓冲、SSE 与 chunk 映射、配置与端点解析、基准评分、主循环），全绿时退出码 0；2026-12-29 为 1334 项通过。Command Line Tools 不带 XCTest，因此检查以普通可执行目标实现；迁移到 Xcode 后可平移为 XCTest。
 
 ### 13.1 与服务端联调结论（2026-12-17）
 
@@ -995,3 +998,4 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 | 2026-12-29 | §4.2 / §7.4 / §14：AX 元素表新增应用菜单栏提取（根节点 `kAXMenuBarAttribute` 的 `AXMenuBarItem` 及已展开菜单的 `AXMenuItem`）；菜单栏项与已展开菜单项追加在所有窗口元素之后（`windowIndex` 排在窗口之后，只在窗口控件未占满 `ax.max_elements` 时使用剩余配额），`label` 取 `AXTitle` 截断 64 字符、空标题分隔符跳过，已展开菜单沿 `AXMenu → AXMenuItem` 最多下探 6 层并受 `ax.max_nodes` / `ax.budget_ms` 约束，坐标走 `frame.mapping.toShot`；`ElementCompaction.preference` 把 `menubaritem` 与 `menuitem` 列为最具体控件，纯逻辑抽为 `MenuBarElements` 与 `ElementReadingOrder`；`noControls` 缓存仍只按窗口元素计数与判定；§13 自检 988 → 1025 项（合并 #13 提示词规则后）；§14 移除菜单栏未进元素表的未决项 | 元素表此前只有窗口工具栏控件，模型无法用元素编号操作菜单栏与展开菜单，只能盲点屏幕顶部坐标导致菜单类任务失败 |
 | 2026-12-29 | §4.3 system 规则新增终端单行命令与真实路径确认、`say` 不等于界面或文件产出、长字体/选项面板用键盘或搜索定位、连续无变化或空响应自纠错等通用约束；`PromptChecks` 补 16 项短语断言并保持 case 禁用词覆盖；§13 自检 988 → 1004 项 | 失败会话复盘：模型在终端反复使用臆测路径与带换行的长命令、连续多步重复点击无变化、只输出 `say` 记录结果而未实际生成目标文件、长字体列表面板反复滚动盲点并出现空响应；新增完全通用的应用级规则以提升稳健性 |
 | 2026-12-29 | §4.2 / §13：菜单栏提取改为先于窗口遍历执行，使用独立时间预算 100 ms 与节点上限 `min(ax.max_nodes, 400)`，不再复用窗口遍历的 elapsed 与剩余节点预算；菜单栏行仍追加在所有窗口元素之后、只占窗口控件之后的剩余 `ax.max_elements` 配额，`noControls` 判定仍只按窗口元素；`MenuBarElements` 新增 `budgetMS` / `maxNodes` / `nodeBudget(configuredMaxNodes:)` / `deadline(nowNanos:)` 纯函数；§13 自检 1231 → 1237 项 | TextEdit 字体面板等多窗口场景下窗口遍历耗时超过 `ax.budget_ms` 或用尽剩余节点预算，`collectMenuBar` 直接返回空，元素表 0 个 `menubaritem` 导致 export-pdf 等菜单任务失败 |
+| 2026-12-29 | 新增 `FrameDiff.swift` 与配置 `loop.frame_diff_observation`（bool，默认 false）：`FrameDiff.compare` 解码上一步模型帧与当前帧为最长边 160 px 灰度位图、按 8 px 网格比较平均绝对差（阈值 12/255，> 阈值记为变化格）、8 连通聚类并映射回当前帧截图坐标，按面积与差异排序取最多 3 个区域，输出 `与上一帧相比，画面变化区域：1) x=… y=… w=… h=…；…` 或 `与上一帧相比，画面基本无变化`（通用措辞，无 case 词）；`Loop` 仅在该开关开启时从第二步起计算并经 `prepend` 以 `观察：<文本>` 注入 `session.notes`（与 `stepObservation` 合并为同一条 `观察：…` 不互相覆盖），每步 `emit("frame_diff: <区域数>")` / `emit("frame_diff: skip no_previous_frame|decode_failed")`，关闭时零开销、第一步不计算差异；新增 `FrameDiffChecks.swift` 并在 `main.swift` 注册（合成 JPEG 验证同图无变化、块移动/变色 bbox、多区域上限与排序、禁用词、解码失败、配置默认值与类型校验、Loop 注入与合并）；§3、§4.7、§6、§10、§13、§15 同步；自检 1237 → 1334 项 | 模型每步只看单张静态截图，无法感知前后帧间物体移动区域，需要框架级、与具体任务无关的时序变化观察辅助；默认关闭保持旧行为 |

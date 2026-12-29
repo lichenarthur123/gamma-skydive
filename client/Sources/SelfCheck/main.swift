@@ -3,6 +3,7 @@ import Foundation
 
 suite("geometry") { geometryChecks() }
 suite("drift") { driftChecks() }
+await suite("frame diff") { await frameDiffChecks() }
 suite("frame gate") { frameGateChecks() }
 suite("elements") { elementChecks() }
 suite("dsl") { dslChecks() }
