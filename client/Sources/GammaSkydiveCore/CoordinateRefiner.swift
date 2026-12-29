@@ -72,8 +72,9 @@ public enum CoordinateRefiner {
 
     /// Pixel-addressed single-point actions refined by this version:
     /// `click`, `double`, `right` and `move` with an explicit `x y` target.
-    /// Element-addressed actions, `drag`, `scroll`, `point` and semantic verbs
-    /// are left untouched.
+    /// `drag` endpoints are handled separately by `refinableDragEndpoints`;
+    /// element-addressed actions, `scroll`, `point` and semantic verbs are
+    /// left untouched.
     public static func refinablePoint(_ action: Action) -> Point? {
         switch action.verb {
         case .click, .double, .right, .move:
@@ -82,6 +83,30 @@ public enum CoordinateRefiner {
         default:
             return nil
         }
+    }
+
+    /// Start and end points of a pixel-addressed `drag`, including multi-point
+    /// drags where intermediate `via` waypoints are left untouched.
+    public static func refinableDragEndpoints(_ action: Action) -> (start: Point, end: Point)? {
+        guard action.verb == .drag,
+              case .point(let start)? = action.target,
+              let end = action.to else { return nil }
+        return (start, end)
+    }
+
+    /// Returns a copy of a pixel-addressed `drag` with only the endpoints that
+    /// are non-nil replaced; `via` waypoints and all other fields are kept.
+    /// Returns nil when `action` is not a pixel-addressed drag.
+    public static func replacingDragEndpoints(_ action: Action,
+                                              start: Point?, end: Point?) -> Action?
+    {
+        guard action.verb == .drag,
+              case .point? = action.target,
+              action.to != nil else { return nil }
+        var out = action
+        if let start { out.target = .point(start) }
+        if let end { out.to = end }
+        return out
     }
 
     // MARK: - Crop geometry

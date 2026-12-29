@@ -129,7 +129,7 @@ server/
 - 标准 OpenAI 形态，`content` 可为字符串或 `[{type:"text"|"image_url", ...}]` 数组
 - `system` 必须由客户端提供；服务端不注入、不替换
 - 图片必须是 `data:image/...;base64,...` data URL，不接受 http URL
-- 单次请求最多 2 张图（动作生成 1 张，`done` 校验前后帧 2 张，坐标精修局部放大图 1 张）；单图解码后长边 ≤ 1600 px
+- 单次请求最多 2 张图（动作生成 1 张，`done` 校验前后帧 2 张，坐标精修局部放大图每次 1 张）；单图解码后长边 ≤ 1600 px
 - 任务、`[elements]`、`[history]`、`[notes]` 等全部由客户端写入消息文本（推荐结构见 `docs/client-skeleton.md` §4.3、§6）
 
 非流式响应（上游 JSON 原样返回）：
@@ -275,7 +275,7 @@ data: [DONE]
 |---|---|---|---|---|
 | 动作生成 | 0.1 | 0.9 | 512 | 默认关（`prompt.thinking` 可配，默认 `false`） |
 | `done` 校验 | 0 | 1.0 | 64 | 关 |
-| 坐标精修（客户端可选） | 0 | — | 32 | 关 |
+| 坐标精修（客户端可选；单点动作或 `drag` 首/末点各一次请求） | 0 | — | 32 | 关 |
 
 参数由客户端在请求里显式传入，网关只透传；动作生成请求默认带 `chat_template_kwargs: {"enable_thinking": false}`，客户端 `prompt.thinking=true` 时带 `enable_thinking=true`，`done` 校验请求恒带 `enable_thinking=false`（以模型 chat template 字段名为准）。部署后用一次带图请求确认默认配置下返回中没有思考段；思考 token 在 273 GB/s 的机器上会直接吃掉 TTFT，且可能把 `max_tokens` 耗尽导致 `content=null`。
 
@@ -331,7 +331,7 @@ data: [DONE]
 
 客户端本地另有可选配置 `loop.drift_compensation`（bool，默认 `false`）与 `loop.drift_compensation_max_px`（默认 400）：仅在坐标动作交给客户端执行器前，用最新本地帧与模型帧做灰度平移匹配并修正客户端执行坐标；不改变上行 `messages`、图像、请求字段或服务端 API 契约，服务端无感知（详见 `docs/client-skeleton.md` §6、§10）。
 
-客户端本地另有可选配置 `loop.coordinate_refinement`（bool，默认 `false`）与 `loop.coordinate_refinement_radius`（int，默认 240，校验 100–600）：开启后对单点像素坐标动作（`click` / `double` / `right` / `move` 的 `x y` 形式）在动作执行前额外发一次非流式坐标精修请求——`messages` 为一条 `system`（通用坐标核对规则，独立在 `CoordinateRefiner.swift`，不修改 `PromptBuilder.stepRules`）+ 一条 `user`（文本 + 1 张局部裁剪放大 JPEG），`temperature=0`、`max_tokens=32`、`chat_template_kwargs.enable_thinking=false`、`guided_grammar` 只允许 `keep` 或两个整数；服务端按普通 chat 请求原样透传，不改变跨端 API 字段、白名单与请求结构；默认关闭时不发该请求，行为与旧版一致（详见 `docs/client-skeleton.md` §4.3、§6、§10）。
+客户端本地另有可选配置 `loop.coordinate_refinement`（bool，默认 `false`）与 `loop.coordinate_refinement_radius`（int，默认 240，校验 100–600）：开启后对像素坐标动作（`click` / `double` / `right` / `move` 的 `x y` 形式，以及 `drag` 的起点与终点）在动作执行前额外发非流式坐标精修请求——单点动作 1 次，`drag` 起点与终点各 1 次并行（一次动作最多 2 次请求；多点 `drag` 的中间点不精修）；每次请求 `messages` 为一条 `system`（通用坐标核对规则，独立在 `CoordinateRefiner.swift`，不修改 `PromptBuilder.stepRules`）+ 一条 `user`（文本 + 1 张局部裁剪放大 JPEG），`temperature=0`、`max_tokens=32`、`chat_template_kwargs.enable_thinking=false`、`guided_grammar` 只允许 `keep` 或两个整数；服务端按普通 chat 请求原样透传，不改变跨端 API 字段、白名单与请求结构；默认关闭时不发该请求，行为与旧版一致（详见 `docs/client-skeleton.md` §4.3、§6、§10）。
 
 ### 6.1 token 预算（单步，客户端参考）
 
@@ -359,7 +359,7 @@ data: [DONE]
 | 调用 | 由谁发起 | 触发 | 输入 | 成本 |
 |---|---|---|---|---|
 | `done` 校验 | 客户端 | 解析到 `done` 后先跑 `DoneGuard` 文本守卫（命中未过关/失败/超时等否定结论则直接驳回，不发校验请求）；未命中且 `loop.verify_before_done=true` 时发前后帧校验（actions 取会话动作尾部 24 条，为空记 `(无)`） | 非流式 chat 请求：text + before 图 + after 图 | 中 |
-| 坐标精修 | 客户端（可选） | `loop.coordinate_refinement=true` 且动作为单点像素坐标 `click` / `double` / `right` / `move`，在动作交给执行器前（先于漂移补偿） | 非流式 chat 请求：通用 system 文本 + user 文本 + 1 张局部裁剪放大图；`temperature=0`、`max_tokens=32`、`enable_thinking=false`、`guided_grammar` 只允许 `keep` 或两个整数 | 低 |
+| 坐标精修 | 客户端（可选） | `loop.coordinate_refinement=true` 且动作为单点像素坐标 `click` / `double` / `right` / `move` 或 `drag` 的起点/终点，在动作交给执行器前（先于漂移补偿）；`drag` 两端并行各 1 次请求 | 非流式 chat 请求：通用 system 文本 + user 文本 + 1 张局部裁剪放大图；`temperature=0`、`max_tokens=32`、`enable_thinking=false`、`guided_grammar` 只允许 `keep` 或两个整数 | 低 |
 | 规划 | 客户端（可选，未实现调用点） | — | 纯文本 chat 请求，无图 | 低 |
 
 `done` 校验请求约定：
@@ -371,9 +371,9 @@ data: [DONE]
 
 坐标精修请求约定：
 
-- 仅在客户端 `loop.coordinate_refinement=true` 且动作为带 `x y` 目标的 `click` / `double` / `right` / `move` 时触发；元素 `#N` 寻址、`drag` / `scroll` / `point` 与语义动作不触发；默认关闭时不发
-- 客户端从模型帧以目标点为中心裁剪 `2 × loop.coordinate_refinement_radius` 像素窗口（窗口不超过帧并 clamp 到帧内），按最多 3 倍放大且长边 ≤ 1600 px 后以 JPEG（q0.8）随 `user` 消息发送；`messages` 为一条 `system` + 一条 `user`（文本 + 1 张图）
-- 客户端解析 `keep` 或修正后的原图坐标 `x y` 并 clamp 到帧范围；空响应、非法格式、请求失败或超过客户端 4 s 超时一律静默回退原坐标，不阻塞主流程，也不改变服务端契约
+- 仅在客户端 `loop.coordinate_refinement=true` 且动作为带 `x y` 目标的 `click` / `double` / `right` / `move`，或 `drag`（含多点 `drag`）的起点与终点时触发；`drag` 起点与终点各发 1 次请求且并行发出（一次动作最多 2 次，单次响应结构不变），中间点 `via` 不精修；元素 `#N` 寻址、`scroll` / `point` 与语义动作不触发；默认关闭时不发
+- 客户端从模型帧以目标点/端点为中心裁剪 `2 × loop.coordinate_refinement_radius` 像素窗口（窗口不超过帧并 clamp 到帧内），按最多 3 倍放大且长边 ≤ 1600 px 后以 JPEG（q0.8）随 `user` 消息发送；`messages` 为一条 `system` + 一条 `user`（文本 + 1 张图）
+- 客户端解析 `keep` 或修正后的原图坐标 `x y` 并 clamp 到帧范围；空响应、非法格式、请求失败或超过客户端 4 s 超时一律静默回退对应点的原坐标（`drag` 两端独立回退），不阻塞主流程，也不改变服务端契约
 
 详见 `docs/client-skeleton.md` §6。生成与校验复用同一 worker，会争抢 KV 与带宽，校验频率由客户端控制（每次 `done` 一次）。
 
@@ -649,3 +649,4 @@ WantedBy=multi-user.target
 | 2026-12-29 | §4.2 / §4.4 / §6.1 / §13.6 同步客户端 `prompt.max_tokens` 校验范围 1–512 → 1–8192（默认 512，thinking 开启时建议调大），网关 `max_tokens` 上限与验收用例同步为 8192 / `max_tokens=8193` 返回 400；API 字段与白名单不变 | 真实 qwen 端点开启 `prompt.thinking` 时 512 token 被思考过程耗尽导致 `content` 为空，客户端放宽动作生成输出上限后跨端限制同步 |
 | 2026-12-29 | §6 同步客户端 `stepRules` 新增的通用目标优化规则：任务文本提及评分/等级/排名/可选收集物或加分项或要求高分时，在完成全部必选要求的前提下主动争取可选加分与额外目标、优化结果质量，不只满足最低通过条件；可选目标有失败风险时不影响必选目标，措辞不含具体 case 名词；跨端 API 字段、请求结构与白名单不变，服务端原样转发 | 高分辨率配置下视觉关卡只做刚好能过的最少动作、不争取任务文本提到的可选加分目标，客户端新增完全通用的目标优化规则 |
 | 2026-12-29 | §4.2 / §5.3 / §6 / §7 同步客户端新增可选配置 `loop.coordinate_refinement`（默认 `false`）与 `loop.coordinate_refinement_radius`（默认 240）：单点像素坐标动作执行前客户端额外发一次非流式坐标精修请求（`temperature=0`、`max_tokens=32`、`enable_thinking=false`、1 张局部裁剪放大图、独立 `guided_grammar` 只允许 `keep` 或两个整数），解析失败或 4 s 超时静默回退原坐标；跨端 API 字段、请求结构与白名单不变，服务端原样透传 | 客户端新增框架级像素坐标二次确认能力，需在跨端文档同步新增调用点、采样参数与服务端透传语义 |
+| 2026-12-29 | §4.2 / §5.3 / §6 / §7 同步客户端坐标精修扩展到 `drag` 起点与终点：`loop.coordinate_refinement=true` 时 `drag`（含多点）两端各发 1 次非流式精修请求并并行发出（一次动作最多 2 次，单次请求仍为通用 system + user 文本 + 1 张局部裁剪放大图，采样参数与 `guided_grammar` 不变），中间点不精修，失败/超时按端点独立回退；跨端 API 字段、请求结构与白名单不变，服务端原样透传 | 客户端回测发现拖拽类动作未触发坐标精修，需在跨端文档同步新增调用点与并行请求语义 |

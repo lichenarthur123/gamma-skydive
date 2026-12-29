@@ -272,6 +272,75 @@ func coordinateRefinerChecks() async {
         }
     }
 
+    // Drag endpoints: first and last point; via waypoints stay untouched.
+    if case .success(let drag) = LineParser.parse("drag 100 200 300 400"),
+       let endpoints = CoordinateRefiner.refinableDragEndpoints(drag)
+    {
+        check.expectEqual(endpoints.start, Point(100, 200), "drag start endpoint")
+        check.expectEqual(endpoints.end, Point(300, 400), "drag end endpoint")
+    } else {
+        check.expect(false, "drag endpoints for two-point drag")
+    }
+    if case .success(let curved) = LineParser.parse("drag 10 20 30 40 50 60"),
+       let endpoints = CoordinateRefiner.refinableDragEndpoints(curved)
+    {
+        check.expectEqual(endpoints.start, Point(10, 20), "multi-point drag start endpoint")
+        check.expectEqual(endpoints.end, Point(50, 60), "multi-point drag end endpoint")
+        check.expectEqual(curved.via, [Point(30, 40)], "multi-point drag keeps via")
+        if let replaced = CoordinateRefiner.replacingDragEndpoints(
+            curved, start: Point(11, 21), end: Point(51, 61))
+        {
+            check.expectEqual(replaced.line, "drag 11 21 30 40 51 61",
+                              "multi-point drag replaces only endpoints")
+            check.expectEqual(replaced.via, [Point(30, 40)], "drag replacement keeps via")
+        } else {
+            check.expect(false, "multi-point drag replacement")
+        }
+    } else {
+        check.expect(false, "drag endpoints for multi-point drag")
+    }
+    if case .success(let drag) = LineParser.parse("drag 100 200 300 400") {
+        if let startOnly = CoordinateRefiner.replacingDragEndpoints(
+            drag, start: Point(110, 210), end: nil)
+        {
+            check.expectEqual(startOnly.line, "drag 110 210 300 400",
+                              "drag replacement start only")
+        } else {
+            check.expect(false, "drag replacement start only nil")
+        }
+        if let endOnly = CoordinateRefiner.replacingDragEndpoints(
+            drag, start: nil, end: Point(290, 390))
+        {
+            check.expectEqual(endOnly.line, "drag 100 200 290 390",
+                              "drag replacement end only")
+        } else {
+            check.expect(false, "drag replacement end only nil")
+        }
+        if let untouched = CoordinateRefiner.replacingDragEndpoints(drag, start: nil, end: nil) {
+            check.expectEqual(untouched.line, "drag 100 200 300 400",
+                              "drag replacement keeps original when nil")
+        } else {
+            check.expect(false, "drag replacement nil endpoints")
+        }
+    }
+    for line in ["click 10 20", "click #1", "scroll 10 20 300", "press enter", "point 10 20"] {
+        if case .success(let action) = LineParser.parse(line) {
+            check.expectNil(CoordinateRefiner.refinableDragEndpoints(action),
+                            "drag endpoints not refinable: \(line)")
+            check.expectNil(CoordinateRefiner.replacingDragEndpoints(
+                action, start: Point(1, 2), end: Point(3, 4)),
+                "drag replacement rejects: \(line)")
+        } else {
+            check.expect(false, "non-drag line parse failed: \(line)")
+        }
+    }
+    let elementDrag = Action(verb: .drag, target: .element(1), to: Point(30, 40))
+    check.expectNil(CoordinateRefiner.refinableDragEndpoints(elementDrag),
+                    "element-added drag not refinable")
+    check.expectNil(CoordinateRefiner.replacingDragEndpoints(
+        elementDrag, start: Point(1, 2), end: Point(3, 4)),
+        "element-added drag replacement rejected")
+
     // Prompt wording and request shape.
     let task = "把周报第三段数字改成 42"
     let userText = CoordinateRefiner.refineUserText(task: task, point: Point(320, 210),
@@ -366,18 +435,42 @@ private final class CoordinateFakeElements: ElementSource {
 }
 
 private final class CoordinateFakeTransport: ModelTransport {
-    var script: [CompletionEvent]
-    var requests: [ChatRequest] = []
-    var completeRequests: [ChatRequest] = []
+    private let lock = NSLock()
+    private let script: [CompletionEvent]
+    private var streamCalls = 0
+    private var streamRequests: [ChatRequest] = []
+    private var completeRequestsStorage: [ChatRequest] = []
+    private var cancelledStorage = false
     var completeResult = CompletionResult(text: "keep")
+    var completeHandler: ((ChatRequest) -> CompletionResult)?
     var completeError: Error?
-    var cancelled = false
 
     init(_ script: [CompletionEvent]) { self.script = script }
 
+    var requests: [ChatRequest] {
+        lock.lock()
+        defer { lock.unlock() }
+        return streamRequests
+    }
+
+    var completeRequests: [ChatRequest] {
+        lock.lock()
+        defer { lock.unlock() }
+        return completeRequestsStorage
+    }
+
+    var cancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelledStorage
+    }
+
     func stream(_ request: ChatRequest) -> AsyncThrowingStream<CompletionEvent, Error> {
-        let index = requests.count
-        requests.append(request)
+        lock.lock()
+        let index = streamCalls
+        streamCalls += 1
+        streamRequests.append(request)
+        lock.unlock()
         let events = index == 0 ? script : []
         return AsyncThrowingStream { continuation in
             for event in events { continuation.yield(event) }
@@ -386,12 +479,26 @@ private final class CoordinateFakeTransport: ModelTransport {
     }
 
     func complete(_ request: ChatRequest) async throws -> CompletionResult {
-        completeRequests.append(request)
-        if let completeError { throw completeError }
-        return completeResult
+        let snapshot = recordComplete(request)
+        if let error = snapshot.error { throw error }
+        if let handler = snapshot.handler { return handler(request) }
+        return snapshot.fallback
     }
 
-    func cancel() { cancelled = true }
+    private func recordComplete(_ request: ChatRequest)
+        -> (handler: ((ChatRequest) -> CompletionResult)?, error: Error?, fallback: CompletionResult)
+    {
+        lock.lock()
+        defer { lock.unlock() }
+        completeRequestsStorage.append(request)
+        return (completeHandler, completeError, completeResult)
+    }
+
+    func cancel() {
+        lock.lock()
+        cancelledStorage = true
+        lock.unlock()
+    }
 }
 
 private final class CoordinateFakeRunner: ActionRunner {
@@ -410,6 +517,7 @@ private func coordinateActionEvents(_ lines: [String]) -> [CompletionEvent] {
 private func makeCoordinateLoop(_ lines: [String], frameJPEG: Data,
                                 elements: [Element] = [],
                                 completeResult: CompletionResult = CompletionResult(text: "keep"),
+                                completeHandler: ((ChatRequest) -> CompletionResult)? = nil,
                                 completeError: Error? = nil,
                                 configure: (inout Config) -> Void)
     -> (Loop, SessionState, CoordinateFakeTransport, CoordinateFakeRunner)
@@ -425,6 +533,7 @@ private func makeCoordinateLoop(_ lines: [String], frameJPEG: Data,
     let elementsSource = CoordinateFakeElements(table)
     let transport = CoordinateFakeTransport(coordinateActionEvents(lines))
     transport.completeResult = completeResult
+    transport.completeHandler = completeHandler
     transport.completeError = completeError
     let runner = CoordinateFakeRunner()
     let deps = Loop.Deps(config: config, clock: SessionClock(), source: source,
@@ -433,6 +542,15 @@ private func makeCoordinateLoop(_ lines: [String], frameJPEG: Data,
                          caps: Set(Verb.allCases), knownApps: [])
     let session = SessionState(id: "s_coord", task: "把周报第三段数字改成 42")
     return (Loop(deps: deps), session, transport, runner)
+}
+
+private func coordinateRequestRole(_ request: ChatRequest) -> String {
+    if case .parts(let parts)? = request.messages.last?.content {
+        let text = parts.compactMap(\.text).joined(separator: " ")
+        if text.contains("drag start") { return "drag start" }
+        if text.contains("drag end") { return "drag end" }
+    }
+    return ""
 }
 
 private func coordinateRefinementLoopChecks() async {
@@ -583,16 +701,145 @@ private func coordinateRefinementLoopChecks() async {
     }
 
     do {
+        var config = Config()
+        config.loop.maxSteps = 1
+        let display = DisplayGeometry(id: 0, x: 0, y: 0, widthPt: 640, heightPt: 400, scale: 1)
+        let frame = Frame(seq: 1, ts: 0, width: 640, height: 400, display: display,
+                          changedRect: [0, 0, 640, 400], heartbeat: false, jpeg: jpeg, hash: "abc")
+        let transport = CoordinateFakeTransport(coordinateActionEvents(["drag 100 100 300 300"]))
+        let runner = CoordinateFakeRunner()
+        let deps = Loop.Deps(config: config, clock: SessionClock(),
+                             source: CoordinateFakeSource(frame: frame),
+                             elements: CoordinateFakeElements(ElementTable(frameID: "f_1", builtAt: 0, elements: [])),
+                             transport: transport, runner: runner,
+                             confirmer: AlwaysAllowConfirmer(), recorder: NullRecorder(),
+                             caps: Set(Verb.allCases), knownApps: [])
+        let loop = Loop(deps: deps)
+        _ = await loop.run(task: "把周报第三段数字改成 42", session: SessionState(id: "s_off_drag", task: "t"))
+        check.expectEqual(transport.completeRequests.count, 0, "coordinate refinement off skips drag complete")
+        check.expectEqual(runner.actions.first?.line, "drag 100 100 300 300",
+                          "coordinate refinement off keeps drag")
+    }
+
+    do {
         let (loop, session, transport, runner) = makeCoordinateLoop(
-            ["drag 100 100 200 200"], frameJPEG: jpeg,
-            completeResult: CompletionResult(text: "120 120")) {
+            ["drag 100 100 300 300"], frameJPEG: jpeg,
+            completeHandler: { request in
+                let role = coordinateRequestRole(request)
+                if role == "drag start" { return CompletionResult(text: "110 120") }
+                if role == "drag end" { return CompletionResult(text: "290 280") }
+                return CompletionResult(text: "keep")
+            }) {
+            $0.loop.maxSteps = 1
+            $0.loop.coordinateRefinement = true
+        }
+        var events: [String] = []
+        loop.onEvent = { events.append($0) }
+        _ = await loop.run(task: "把周报第三段数字改成 42", session: session)
+        check.expectEqual(transport.completeRequests.count, 2,
+                          "drag refinement calls complete for both endpoints")
+        check.expectEqual(runner.actions.first?.line, "drag 110 120 290 280",
+                          "drag refinement replaces start and end")
+        check.expectEqual(session.history.last?.a, "drag 110 120 290 280",
+                          "drag refinement history uses refined drag")
+        check.expect(events.contains("coordinate_refinement: drag start 100,100 -> 110,120"),
+                     "drag start refinement event")
+        check.expect(events.contains("coordinate_refinement: drag end 300,300 -> 290,280"),
+                     "drag end refinement event")
+        if let request = transport.completeRequests.first {
+            check.expectEqual(request.temperature, 0, "drag refinement request temperature")
+            check.expectEqual(request.maxTokens, 32, "drag refinement request max_tokens")
+            check.expectNil(request.stream, "drag refinement request non-streaming")
+            check.expectEqual(request.chatTemplateKwargs?.enableThinking, false,
+                              "drag refinement request thinking disabled")
+            check.expectEqual(request.guidedGrammar, CoordinateRefiner.refineEBNF,
+                              "drag refinement request grammar")
+        } else {
+            check.expect(false, "drag refinement request missing")
+        }
+    }
+
+    do {
+        let (loop, session, transport, runner) = makeCoordinateLoop(
+            ["drag 100 100 200 200 300 300"], frameJPEG: jpeg,
+            completeHandler: { request in
+                let role = coordinateRequestRole(request)
+                if role == "drag start" { return CompletionResult(text: "110 120") }
+                if role == "drag end" { return CompletionResult(text: "290 280") }
+                return CompletionResult(text: "keep")
+            }) {
             $0.loop.maxSteps = 1
             $0.loop.coordinateRefinement = true
         }
         _ = await loop.run(task: "把周报第三段数字改成 42", session: session)
-        check.expectEqual(transport.completeRequests.count, 0, "coordinate refinement skips drag")
-        check.expectEqual(runner.actions.first?.line, "drag 100 100 200 200",
-                          "coordinate refinement leaves drag unchanged")
+        check.expectEqual(transport.completeRequests.count, 2,
+                          "multi-point drag refinement calls complete twice")
+        check.expectEqual(runner.actions.first?.line, "drag 110 120 200 200 290 280",
+                          "multi-point drag refinement replaces endpoints only")
+    }
+
+    do {
+        let (loop, session, transport, runner) = makeCoordinateLoop(
+            ["drag 100 100 300 300"], frameJPEG: jpeg,
+            completeHandler: { request in
+                let role = coordinateRequestRole(request)
+                if role == "drag start" { return CompletionResult(text: "keep") }
+                if role == "drag end" { return CompletionResult(text: "garbage") }
+                return CompletionResult(text: "keep")
+            }) {
+            $0.loop.maxSteps = 1
+            $0.loop.coordinateRefinement = true
+        }
+        var events: [String] = []
+        loop.onEvent = { events.append($0) }
+        _ = await loop.run(task: "把周报第三段数字改成 42", session: session)
+        check.expectEqual(transport.completeRequests.count, 2,
+                          "drag refinement keep/unparsable calls complete twice")
+        check.expectEqual(runner.actions.first?.line, "drag 100 100 300 300",
+                          "drag refinement keep/unparsable keeps drag")
+        check.expect(events.contains("coordinate_refinement: drag start keep 100,100"),
+                     "drag start keep event")
+        check.expect(events.contains("coordinate_refinement: drag end skip unparsable"),
+                     "drag end unparsable skip event")
+    }
+
+    do {
+        let (loop, session, transport, runner) = makeCoordinateLoop(
+            ["drag 100 100 300 300"], frameJPEG: jpeg,
+            completeError: InferenceError(status: 503, code: "model_not_ready", message: "no")) {
+            $0.loop.maxSteps = 1
+            $0.loop.coordinateRefinement = true
+        }
+        var events: [String] = []
+        loop.onEvent = { events.append($0) }
+        _ = await loop.run(task: "把周报第三段数字改成 42", session: session)
+        check.expectEqual(transport.completeRequests.count, 2,
+                          "drag refinement error calls complete twice")
+        check.expectEqual(runner.actions.first?.line, "drag 100 100 300 300",
+                          "drag refinement error falls back")
+        check.expect(events.contains("coordinate_refinement: drag start skip request_failed"),
+                     "drag start request failure event")
+        check.expect(events.contains("coordinate_refinement: drag end skip request_failed"),
+                     "drag end request failure event")
+    }
+
+    do {
+        let (loop, session, transport, runner) = makeCoordinateLoop(
+            ["drag 100 100 300 300"], frameJPEG: jpeg,
+            completeHandler: { request in
+                let role = coordinateRequestRole(request)
+                if role == "drag start" { return CompletionResult(text: "9999 -5") }
+                if role == "drag end" { return CompletionResult(text: "keep") }
+                return CompletionResult(text: "keep")
+            }) {
+            $0.loop.maxSteps = 1
+            $0.loop.coordinateRefinement = true
+        }
+        _ = await loop.run(task: "把周报第三段数字改成 42", session: session)
+        check.expectEqual(transport.completeRequests.count, 2,
+                          "drag refinement clamp calls complete twice")
+        check.expectEqual(runner.actions.first?.line, "drag 639 0 300 300",
+                          "drag refinement clamps start and keeps end")
     }
 
     do {
