@@ -186,6 +186,7 @@ public final class Loop {
         var silentSteps = 0
         var sessionActions: [String] = []
         var lastActionFrame: Frame?
+        var lastModelFrame: Frame?
         var blockedDones = 0
         var noEffectSteps = 0
         var lastNoEffectSignature = ""
@@ -209,9 +210,27 @@ public final class Loop {
                 let tag = "当前窗口：\(title)"
                 if !session.notes.contains(tag) { prepend(tag, to: session) }
             }
+            var observations: [String] = []
             if let observation = deps.stepObservation?() {
                 let trimmed = observation.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty { prepend("观察：\(trimmed)", to: session) }
+                if !trimmed.isEmpty { observations.append(trimmed) }
+            }
+            if deps.config.loop.frameDiffObservation {
+                if let previous = lastModelFrame {
+                    if let diff = FrameDiff.compare(oldJPEG: previous.jpeg, newJPEG: frame.jpeg,
+                                                    frameWidth: frame.width, frameHeight: frame.height) {
+                        emit("frame_diff: \(diff.regions.count)")
+                        observations.append(diff.text)
+                    } else {
+                        emit("frame_diff: skip decode_failed")
+                    }
+                } else {
+                    emit("frame_diff: skip no_previous_frame")
+                }
+                lastModelFrame = frame
+            }
+            if !observations.isEmpty {
+                prepend("观察：" + observations.joined(separator: "；"), to: session)
             }
             let token = session.generation
             let baseRequest = PromptBuilder.stepRequest(

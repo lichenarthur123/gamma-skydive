@@ -265,6 +265,7 @@ public struct Config: Codable, Equatable, Sendable {
         public var driftCompensationMaxPx: Int = 400
         public var coordinateRefinement: Bool = false
         public var coordinateRefinementRadius: Int = 240
+        public var frameDiffObservation: Bool = false
 
         public init() {}
 
@@ -277,6 +278,7 @@ public struct Config: Codable, Equatable, Sendable {
             case driftCompensationMaxPx = "drift_compensation_max_px"
             case coordinateRefinement = "coordinate_refinement"
             case coordinateRefinementRadius = "coordinate_refinement_radius"
+            case frameDiffObservation = "frame_diff_observation"
         }
 
         public init(from decoder: Decoder) throws {
@@ -293,6 +295,8 @@ public struct Config: Codable, Equatable, Sendable {
                 ?? def.coordinateRefinement
             coordinateRefinementRadius = try d.decodeIfPresent(Int.self, forKey: .coordinateRefinementRadius)
                 ?? def.coordinateRefinementRadius
+            frameDiffObservation = try d.decodeIfPresent(Bool.self, forKey: .frameDiffObservation)
+                ?? def.frameDiffObservation
         }
     }
 
@@ -392,7 +396,8 @@ public struct Config: Codable, Equatable, Sendable {
                    "coordinate_grid_interval", "thinking"],
         "loop": ["max_steps", "max_actions_per_step", "no_progress_limit", "verify_before_done",
                  "drift_compensation", "drift_compensation_max_px",
-                 "coordinate_refinement", "coordinate_refinement_radius"],
+                 "coordinate_refinement", "coordinate_refinement_radius",
+                 "frame_diff_observation"],
         "log": ["dir", "retain_days"],
     ]
 
