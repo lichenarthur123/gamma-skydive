@@ -1,6 +1,6 @@
 # 客户端骨架（Client Skeleton）
 
-- 状态：骨架 / v0.10
+- 状态：骨架 / v0.11
 - 最后更新：2026-12-29
 - 范围：本机进程的架构、模块边界、内部接口、提示词装配、动作语义、安全规则、日志与恢复
 - 权威性：本文档是**客户端架构与本地契约**的权威来源。跨端 HTTP/SSE 契约见 `docs/server-skeleton.md` §4；两者冲突时以服务端文档的 API 定义为准，并在同一提交内修正本文档引用。
@@ -148,6 +148,7 @@ client/
       Prompt.swift           # prompt：动作生成与 done 校验的 messages 组装
       ScreenshotGrid.swift   # prompt：可选截图坐标网格叠加（CoreGraphics/ImageIO）
       DriftCompensator.swift # loop：坐标动作执行前的屏幕平移补偿（CoreGraphics/ImageIO）
+      CoordinateRefiner.swift # loop：像素坐标动作（单点动作与 drag 首末点）执行前的局部放大二次确认（CoreGraphics/ImageIO）
       ActionsGrammar.swift   # prompt：动作 DSL 与校验 verdict 的 EBNF
       CompletionStream.swift # prompt：流式文本行缓冲（按 \n 切完整行、finish 处理）
       VerifyParser.swift     # prompt：解析 ok / reject / unknown
@@ -191,7 +192,7 @@ client/
 | `input` | 动作 → `OSEvent` 纯规划、系统注入、按住状态与释放 | 是 |
 | `gate` | 允许/确认/拒绝规则 | 部分 |
 | `executor` | 鼠标键盘注入、稳定期 | 是 |
-| `loop` | 步进、终止、恢复；提示词组装、逐行解析、空回复重试、`done` 文本守卫与校验、`say` 笔记维护；可选坐标动作执行前帧漂移补偿 | 否 |
+| `loop` | 步进、终止、恢复；提示词组装、逐行解析、空回复重试、`done` 文本守卫与校验、`say` 笔记维护；可选坐标动作执行前局部放大二次确认与帧漂移补偿 | 否 |
 | `session` | 状态、输入锁、断线续跑 | 否 |
 | `recorder` | JSONL 追加、回放 | 否 |
 | `shell` | 悬浮输入框与下拉进度/确认面板、全局快捷键、壳窗口截图与共享排除、面板位置记忆 | 是 |
@@ -315,6 +316,7 @@ ElementTable { id: string, frame_id: string, built_ts: int, elements: [Element] 
 - system 规则含终端、文件产出、长面板与重复失败自纠错通用约束：终端一次 `type` 只输入一条单行命令，不用多行 heredoc 或带换行脚本；命令失败或无输出先读终端输出再换方法、不原样重复同一条命令；不确定文件或目录位置时先用 `ls` 或 `mdfind -name` 确认真实路径再操作，不使用臆测路径；`say` 只是会话笔记、不代表任何界面或文件结果，任务要求创建/保存/导出文件时必须实际执行写文件或导出操作并确认结果，未实际产出并验证文件前不得 `done`、不得用 `say` 代替写文件；打开字体或选项面板后列表很长时用键盘输入或搜索定位目标项、或在终端用一条命令一次性完成处理，不反复滚动或盲点坐标；每步必须输出动作、不输出空响应，连续两步结果没有变化或连续失败时立即换一种方式（改键盘、改菜单、改终端），不原样重发同一个动作（措辞通用，不写具体 case 或文件名）
 - 动作生成截图在 `prompt.coordinate_grid=true` 时由 `ScreenshotGrid.overlay` 叠加淡色坐标网格：按 `prompt.coordinate_grid_interval`（默认 100 px，校验范围 20–200）逐条画细线，并在每个网格刻度处标注像素值（上边缘/左边缘 `0`、`interval`、`2×interval`…；50 px 间隔 12 pt 字不重叠），重编码为 JPEG q70 且宽高不变；`done` 校验的双图不叠加；默认 `false` 时截图字节与未开启网格完全一致
 - 单次请求最多 1 张图（`done` 校验为 2 张）；图片长边 ≤ 1280（服务端上限 1600）
+- 可选坐标精修请求（`loop.coordinate_refinement=true` 且动作为带 `x y` 目标的 `click` / `double` / `right` / `move`，或像素坐标 `drag` 的起点与终点）：动作执行前另外发非流式 `POST /v1/chat/completions`（单点动作 1 次；`drag` 起点、终点各 1 次并行，一次动作最多 2 次），文案与文法独立在 `CoordinateRefiner.swift`（不改 `PromptBuilder.stepRules`）：每次 `messages` 为一条 `system`（通用坐标核对规则，不含任何 case 原文）+ 一条 `user`（`text` 说明当前点/端点、放大倍数与裁剪左上角对应原图坐标 + 1 张裁剪放大图 `image_url`），`temperature=0`、`max_tokens=32`、`chat_template_kwargs.enable_thinking=false`、`guided_grammar` 只允许 `keep` 或两个整数；不带元素表、历史、笔记，也不改动动作生成请求
 - `session` / `step` / `frame_id` 只进客户端日志，不发给服务端
 - 图像不带尺寸字段：模型按解码后的 JPEG 像素理解坐标，元素中心点与图像同一坐标系；网格刻度与输出动作坐标均使用同一截图坐标系
 
@@ -410,6 +412,9 @@ prompt.verify_request(task, actions, before, after, max_tokens) -> ChatRequest
 prompt.step_system(caps) -> str
 prompt.step_user_text(task, elements, history, notes, prompt) -> str
 verify.parse(text) -> ok(reason) | reject(reason) | unknown(reason) | None
+coord_refine.crop(jpeg, center, radius) -> (crop_jpeg, region) | None   # 2×radius 窗口 clamp 到帧内，放大倍数额外受长边 ≤ 1600 限制
+coord_refine.parse(text, region) -> keep | point(Point) | None          # 原图坐标 clamp 到帧范围；解析失败返回 None
+coord_refine.request(task, point, verb, crop_jpeg, region) -> ChatRequest  # 非流式，temp=0，max_tokens=32，独立 guided grammar
 
 transport.stream(req: ChatRequest) -> Stream[CompletionEvent]   # 流式：model/content/finish/usage/error/done
 transport.complete(req: ChatRequest) -> CompletionResult        # 非流式：done 校验用
@@ -456,7 +461,7 @@ recorder.replay(session: str) -> Iterator[StepRecord]
 | 方法 | 路径 | 调用位置 | 必要性 |
 |---|---|---|---|
 | POST | `/v1/chat/completions`（`stream=true`） | `loop.run` 每步动作生成 | 必需 |
-| POST | `/v1/chat/completions`（非流式） | 解析到 `done` 且 `loop.verify_before_done=true` 时做前后帧校验 | 条件 |
+| POST | `/v1/chat/completions`（非流式） | 解析到 `done` 且 `loop.verify_before_done=true` 时做前后帧校验；`loop.coordinate_refinement=true` 时对像素坐标动作（单点动作与 `drag` 首末点）做局部放大二次确认 | 条件 |
 | GET | `/healthz` | `gamma-skydive doctor` | 仅自检 |
 | GET | `/readyz` | `gamma-skydive doctor`、`gamma-skydive bench --arena` 启动前 | 仅自检 |
 
@@ -514,6 +519,8 @@ def handle_line(line):
     safety gate -> Deny/Confirm（Confirm 等待用户）
     if action is done -> pending_done; stop stream（不执行）
     if paused -> 等恢复；放弃本步剩余动作
+    action = coordinate_refine(action)           # loop.coordinate_refinement=true 时，单点像素坐标动作与 drag 首末点；失败回退
+    action = drift_compensate(action)            # loop.drift_compensation=true 时，最新帧平移修正
     result = executor.run(action, frame, table)
     if action is say -> session.notes = action.text
     history.append(action + element semantics, result.label)
@@ -526,6 +533,7 @@ def handle_line(line):
 
 - 只执行**完整行**。空回复或只有无法解析的行：用 `temperature=0` 重试一次；仍无有效行计入静默步；本步只有 `say`（没有任何 `say` 之外的有效动作行）同样计入静默步。`finish_reason=length` 或缺失时丢弃未换行尾行，只有 `stop` 才 flush 尾行。
 - `capture.latest` 优先返回采集时刻晚于 `after` 的帧；若屏幕没有变化、等待到 `wait_ms` 仍无新帧，则返回环形缓冲中的最新帧（动作没有引起画面变化时即动作前那一帧），只有缓冲为空才返回 `None`。这样静态页面不会因 `heartbeat_s` 与等待窗口同为 1 s 的竞态白丢一步。
+- 坐标精修（`loop.coordinate_refinement`，默认 `false`；开启后对带 `x y` 目标的单点像素坐标动作 `click` / `double` / `right` / `move` 以及像素坐标 `drag`（含多点 `drag x1 y1 x2 y2 x3 y3 ...`）的起点与终点生效；`scroll` / `point`、元素 `#N` 寻址与语义动作不处理）：在动作交给 `runner.run` 前、漂移补偿之前，用 `ctx.frame.jpeg` 以目标点为中心裁出 `2 × loop.coordinate_refinement_radius`（默认 240，校验 100–600）像素窗口（窗口尺寸不超过帧，裁剪原点 clamp 到帧内；超出边缘时窗口贴边），按最多 3 倍放大（同时受长边 ≤ 1600 px 限制，实际倍数记入 `CropRegion.scale`）重编码为 JPEG（q0.8），随后单独发非流式 `model.complete`（`CoordinateRefiner.refineRequest`：`temperature=0`、`max_tokens=32`、`enable_thinking=false`、`guided_grammar=CoordinateRefiner.refineEBNF`，文案含任务文本、当前坐标、裁剪左上角对应原图坐标与放大倍数，通用措辞）。单点动作发 1 次请求；`drag` 通过 `CoordinateRefiner.refinableDragEndpoints` 取起点与终点，分别以各自为中心裁剪并各发 1 次 `complete`（并行发出、各自 4 s 超时，总墙钟约一个 4 s 期限；多点 `drag` 的 `via` 中间点保持原样，`replacingDragEndpoints` 只替换精修成功的端点），单个端点失败只回退该端点原坐标、不阻塞主流程。提示要求模型只输出 `keep` 或修正后的原图坐标 `x y`；`CoordinateRefiner.parse` 解析 `keep` 或两个整数并 clamp 到帧范围，任何空响应、非法格式、请求失败或超过 4 s 超时都静默回退原坐标。单点动作精修成功（坐标变化）时替换目标点并 `emit("coordinate_refinement: <旧x>,<旧y> -> <新x>,<新y>")`；`keep` 时 `emit("coordinate_refinement: keep <x>,<y>")`；跳过时 `emit("coordinate_refinement: skip decode_failed|timeout|request_failed|unparsable")`。`drag` 在两端结果都返回后按起点、终点顺序各发一条带标签的事件：`coordinate_refinement: drag start <旧x>,<旧y> -> <新x>,<新y>` / `drag start keep <x>,<y>` / `drag start skip <reason>`，终点同理使用 `drag end`。执行、历史、`actions` 与 `act` 日志均使用精修后（再经漂移补偿平移）的动作行；默认关闭时零开销、不额外发请求、行为与旧版完全一致。精修先于漂移补偿：精修以模型看到的帧为基准修正读数，随后漂移补偿把该坐标按模型帧到最新帧的平移量换算到当前屏幕。`CoordinateRefiner.cropToOriginal` 另提供把放大图像素坐标换算回原图坐标并 clamp 的纯函数，供自检与后续扩展使用。
 - 坐标动作漂移补偿（`loop.drift_compensation`，默认 `false`；开启后仅对带屏幕坐标的动作 `click` / `double` / `right` / `move` / `drag` / `scroll` / `point` 生效，元素寻址与非坐标动作不受影响）：在动作交给 `runner.run` 前同步取一帧最新画面（`capture.latest(after: now, wait_ms: 0)`，非阻塞），若其 `ts` 不晚于模型帧、尺寸不一致或 JPEG 解码失败则放弃并 `emit("drift: skip <reason>")`。否则把模型帧与新帧都解码为灰度图（最长边 640，`DriftCompensator.grayImage`），做 2× 降采样金字塔 SAD 平移搜索：粗层全范围搜索（单轴最大位移 `loop.drift_compensation_max_px`，默认 400 px；重叠区域不足半幅的位移跳过），逐层细化到灰度图像素级，再折算回原始帧像素。仅当帧纹理（灰度标准差）≥2、最佳位移匹配代价低于零位移代价的 0.8 倍（`best < zero * 0.8`）、且单轴位移 ≥6 px 且 ≤ 上限时才应用：`drag` 的起点、全部 `via` 中间点与终点以及 `to` 坐标等所有屏幕坐标均平移并 clamp 到 `[0, width-1] × [0, height-1]`，其它字段保持不变；执行、历史、`actions` / `ctx.executedLines` / `ctx.sessionActions` 与 `act` 日志均使用平移后的动作行，并 `emit("drift: dx=<dx> dy=<dy> applied")`。位移低于 6 px（含静态画面）、置信不足、位移超过上限或纹理过低均放弃，分别 `emit("drift: skip below_min|no_confident_match|too_large|low_texture|size_mismatch|decode_failed|no_new_frame")`。默认关闭时零开销、行为与旧版完全一致。
 - 边收边执行，一条执行完再处理下一行；`done` 挂起为 `pendingDone` 并停止当前流，`fail` 执行后挂起并停止当前流。
 - `stale_target` 或超出 `MAX_ACTIONS`（`loop.max_actions_per_step`，默认 3，客户端本地截断）后停止取新动作，本步剩余输出只读不执行。模型引用了当前元素表中不存在的编号时（`#N` 无法在 `table` 中解析），历史记 `FAILED: stale_target`，并把「元素 #N 不在当前元素表中：只能使用 [elements] 里列出的编号，或改用 click x y 按截图坐标点击。」前置到 `notes` 供下一步纠偏。安全门的批量确认阈值仍用 `gate.actionsThisStep` 计数。
@@ -545,7 +553,7 @@ def handle_line(line):
 - `fail` 执行后落盘本步并返回 `outcome=failed`，`reason=fail.text`。
 - 流内 `error` chunk 或传输异常：`emit("stream error: ...")`，历史追加 `{a:"", r:"FAILED: stream_error"}`，本步不再用 `temperature=0` 重试；若已执行动作则退避 200 ms，下一步重新观测，已执行动作不重放。
 - 等待用户确认期间若收到停止请求（急停或 `Loop.stop`），UI confirmer 立即以拒绝唤醒 `confirm`，随后检查会话 generation 与 `stopping` 状态并返回 `outcome=stopped`，不再执行同一步剩余动作。暂停中收到的剩余动作作废，恢复后从下一步重新观测。壳通过 `loop.onEvent` 渲染时间线与结果。
-- 同一会话同一时刻只有一个在飞请求；生成流、校验请求、取消都经 `ModelClient` 串行。停止/急停时 `transport.cancel()` 关闭连接，网关会 abort 上游生成。
+- 动作生成阶段同一会话只有一个在飞流式请求；`done` 校验请求在生成流结束后才发出。开启 `loop.coordinate_refinement` 时，坐标精修 `complete` 会在动作流尚未结束、逐行执行动作的过程中发出（短请求，每次 4 s 超时取消；`drag` 的起点与终点两次请求并行），可能与生成流尾部短暂重叠，同一时刻最多有 2 个并行精修请求；`transport.cancel()` 仍取消当前生成流。停止/急停时 `transport.cancel()` 关闭连接，网关会 abort 上游生成；精修请求返回后若会话已停止或切换代次，`handleLine` 直接返回 `stopped`，不执行动作。
 - 无变化反馈：本步执行过会改变屏幕的动作（`click` / `double` / `right` / `drag` / `scroll` / `type` / `select` / `append` / `press` / `open`）且最后一个动作结果为 `ok` 时，稳定期结束后用 `capture.changed(since: 首个改屏动作开始时刻)` 判定（`say` 等不改屏动作不设置该时间戳，避免同一步里先 `say` 再 `open` 时拿 `say` 的时间戳判 `open` 的画面变化而误报 `NO EFFECT`）；纯 `scroll` 步且动作前元素表非空时改用前后元素表的视口签名（角色 + 标签 + 值 + 取整中心点）是否变化来判定，避免轮播、计时器等动态像素把原地滚动误判为有变化。本步只包含对文本输入类或表格单元格（`textfield` / `textarea` / `searchfield` / `combobox` / `cell`，即 `ElementRole.focusRoles`）的 `click` / `double` / `focus` 时跳过该判定（聚焦空输入框通常不产生像素变化，避免误导模型反复点击输入框）。没有变化就给本步最后一条历史追加 `NO EFFECT: screen did not change`，让模型下一步换做法。同一意图（动词 + 元素角色与标签 + 按键 + 文本，忽略每帧变化的元素编号；坐标寻址动作保留坐标，`drag` 保留起点、中间点与终点组成的完整点序列；`scroll` 只取 `dy` 数值、忽略目标元素与坐标；`wait` / `say` / `point` / `move` / `focus` 等不改屏动作不进入意图签名）连续 `no_progress_limit` 步都没有引起变化时，`outcome=no_progress` 提前结束。该判定是启发式的：用户移动鼠标、光标闪烁或时钟控件也会算作变化，只用于提示与早停，不作为动作成功与否的凭据。
 - `check_no_progress`：三条独立判定，任一命中即 `no_progress` 终止（`session.status = failed`）。
   - 静默步：连续 `no_progress_limit`（默认 3）步模型没有给出任何有效动作行（只回空、非法行，或只有 `say`）。判定依据是「有没有 `say` 之外的有效动作行」，与帧是否变化无关。
@@ -784,6 +792,8 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 | `loop.verify_before_done` | true | `done` 前由客户端发非流式校验请求 |
 | `loop.drift_compensation` | false | 坐标动作执行前用最新帧与模型帧做灰度平移匹配并修正坐标；默认关闭零开销 |
 | `loop.drift_compensation_max_px` | 400 | 漂移补偿单轴最大位移（0–1600 px），超过上限或位移低于 6 px 时放弃补偿 |
+| `loop.coordinate_refinement` | false | 像素坐标动作（`click` / `double` / `right` / `move` 的 `x y` 形式，以及 `drag` 的起点与终点；多点 `drag` 中间点 `via` 不精修）执行前裁剪局部放大图交给模型二次确认并修正坐标；`drag` 两端并行各发 1 次请求；默认关闭零开销、不额外发请求 |
+| `loop.coordinate_refinement_radius` | 240 | 坐标精修裁剪半窗 px（100–600）；裁剪窗口 `2×radius` 并 clamp 到帧内，放大最多 3 倍且长边 ≤ 1600 px |
 | `gate.confirm` | `{}` | 按规则名覆盖确认：键为 `drag` / `batch` / `unknown_app` / `sensitive_text`，值为 `false` 表示该规则不再确认 |
 | `gate.max_clicks_per_sec` | 4 | — |
 | `log.dir` | `~/.gamma-skydive/sessions` | — |
@@ -825,6 +835,7 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 | `done` 校验返回 `reject` | 拦下 `done`，历史记 `FAILED: verify_failed`，`notes` 前置 `验证驳回：<reason>`，继续下一步；连续 `no_progress_limit` 次以 `failed` 结束 |
 | `done` 校验返回 `ok` / `unknown` / 空 / 无法解析 / 请求异常 | 仅 `ok` 直接通过；其余按无结论 fail-open，`done` 照常生效，日志记 `verify skipped` / `verify error` |
 | 空回复或只有非法行 | 用 `temperature=0` 重试一次；仍无有效动作行计入静默步；本步只有 `say` 而无其他动作也计入静默步 |
+| 坐标精修超时 / 请求失败 / 解析失败 | 静默回退原坐标继续执行，`emit("coordinate_refinement: skip timeout|request_failed|decode_failed|unparsable")`（`drag` 带 `drag start` / `drag end` 标签，两端独立回退），不阻塞主流程 |
 | 动作执行失败 | 结果回传，让模型下一步自行修正；连续 3 次同类失败升级确认 |
 | 无进展 | 连续 3 步没有 `say` 之外的有效动作行（含只有 `say`）→ 每步前置「下一步必须输出界面动作」提示，连续 3 步终止；动作序列重复（达 `no_progress_limit` 提示禁止原样重发，超过阈值拒绝执行并记 `BLOCKED: duplicate action ...`，`2×` 终止）、两步交替重复（同档提示/拒绝/终止）、仅 `wait` / `point` / `move` / `focus` 等不改屏动作（达 `no_progress_limit` 提示，`2×` 终止）或会改变屏幕的动作连续 3 步没有引起画面变化 → 写提示 / `no_progress` 终止 |
 | 进程崩溃 | `recorder` 为追加式，启动时检测未完成会话并提供续跑或丢弃 |
@@ -852,7 +863,7 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 
 失败分类固定为四类，便于定位：定位错、理解错、执行错、验证错。
 
-自检：`cd client && swift run self-check` 跑纯逻辑检查（坐标换算、变化门控、元素表与 stale、DSL、动作文法与校验、提示词组装、截图坐标网格、`done` 文本守卫、漂移补偿、事件日志读取与观察注入、流式行缓冲、SSE 与 chunk 映射、配置与端点解析、基准评分、主循环），全绿时退出码 0；2026-12-29 为 1025 项通过。Command Line Tools 不带 XCTest，因此检查以普通可执行目标实现；迁移到 Xcode 后可平移为 XCTest。
+自检：`cd client && swift run self-check` 跑纯逻辑检查（坐标换算、变化门控、元素表与 stale、DSL、动作文法与校验、提示词组装、截图坐标网格、坐标精修、`done` 文本守卫、漂移补偿、事件日志读取与观察注入、流式行缓冲、SSE 与 chunk 映射、配置与端点解析、基准评分、主循环），全绿时退出码 0；2026-12-29 为 1231 项通过。Command Line Tools 不带 XCTest，因此检查以普通可执行目标实现；迁移到 Xcode 后可平移为 XCTest。
 
 ### 13.1 与服务端联调结论（2026-12-17）
 
@@ -979,5 +990,7 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 | 2026-12-29 | 新增通用配置 `prompt.coordinate_grid_interval`（int，默认 100，校验 20–200）与 `prompt.thinking`（bool，默认 false）：`ScreenshotGrid.overlay` 增加 `gridInterval` 参数并用于全部网格线与刻度标签；`PromptBuilder.stepRequest` 按 `prompt.coordinate_grid_interval` 画网格、按 `prompt.thinking` 传 `chat_template_kwargs.enable_thinking`，`verifyRequest` 保持 `false`；§4.3 / §10 / §13 同步，`ConfigChecks` / `PromptChecks` 补断言，自检 958 → 977 项 | 感知与推理能力参数化：网格间隔可按画面尺度配置，动作生成可按需开启 thinking，默认行为与旧版一致；系统提示词正文与跨端字段契约不变 |
 | 2026-12-29 | §10 / §13：`prompt.max_tokens` 校验范围 1–512 放宽到 1–8192（默认值保持 512），thinking 开启时建议调大；`ConfigChecks` 补 2048 / 4096 合法与 0 / 9000 非法断言，自检 977 → 982 项 | 真实 qwen 端点开启 `prompt.thinking` 时 512 token 被思考过程耗尽导致 `content` 为空（`empty reply: retrying with temperature 0`），需允许配置更大动作生成输出上限以实际启用 thinking |
 | 2026-12-29 | §4.3：`PromptBuilder.stepRules` 在 `done` 收尾规则前新增一条通用目标优化规则（任务含评分/等级/排名/可选收集物或加分项或要求拿高分时，在完成全部必选要求的前提下主动争取可选加分与额外目标、优化结果质量，不只做到刚好过线；可选目标有失败风险时不影响必选目标，措辞不含具体 case/应用/游戏名词）；`PromptChecks` 补关键短语断言并把 `鱼`/`小鱼` 加入 case 禁用词列表；§13 自检 982 → 988 项 | 高分辨率配置下视觉关卡只做刚好能过的最少动作、不争取任务文本提到的可选加分目标，需一条完全通用的目标优化规则提升得分 |
+| 2026-12-29 | 新增 `CoordinateRefiner.swift` 与配置 `loop.coordinate_refinement`（bool，默认 false）、`loop.coordinate_refinement_radius`（int，默认 240，校验 100–600）：开启后仅对带 `x y` 目标的 `click` / `double` / `right` / `move` 在动作执行前（先于漂移补偿）裁剪 `2×radius` 局部窗口并按最多 3 倍放大（长边 ≤ 1600 px），发一次非流式精修请求（`temperature=0`、`max_tokens=32`、`enable_thinking=false`、独立 `refineEBNF` 只允许 `keep` 或两个整数），通用文案写在 `CoordinateRefiner.swift` 不修改 `PromptBuilder.stepRules`；解析 `keep` 或原图坐标并 clamp，4 s 超时/请求失败/解析失败静默回退原坐标，日志 `emit("coordinate_refinement: 旧 -> 新 | keep | skip <reason>")`，执行/历史/`actions` 用精修后动作行；`drag` / `scroll` / `point` / 元素寻址与语义动作不处理；§3 目录与模块表、§4.3、§5、§5.1、§6、§10、§11、§13、§15 同步；新增 `CoordinateRefinerChecks.swift` 并在 `main.swift` 注册，自检 988 → 1150 项 | 模型在像素坐标类动作上落点偏差明显，主截图分辨率和网格不足以保证精确；需要框架级、与具体任务无关的局部放大二次确认能力，默认关闭保持旧行为 |
+| 2026-12-29 | 坐标精修扩展到 `drag`：新增 `CoordinateRefiner.refinableDragEndpoints` / `replacingDragEndpoints`，`loop.coordinate_refinement=true` 时对像素坐标 `drag`（含多点 `drag x1 y1 x2 y2 x3 y3 ...`）的起点与终点分别裁剪并各发 1 次并行非流式 `complete`（各自 4 s 超时，总墙钟约一个期限），`via` 中间点保持原样，成功修正的端点才替换、其余独立回退原坐标；日志按 `drag start` / `drag end` 标签分别 `emit("coordinate_refinement: drag start|drag end <旧> -> <新> | keep | skip <reason>")`；`click` / `double` / `right` / `move` 单次行为与日志格式不变，`scroll` / `point` / 元素寻址 / 语义动作仍不处理；§3、§4.3、§5.1、§6、§10、§11、§13、§15 同步；`CoordinateRefinerChecks` 补充 drag 端点选取/替换、双端点精修、多点 `drag`、keep/解析失败/请求失败回退与 clamp 断言，自检 1150 → 1194 项 | 回测发现 `drag` 类动作（含曲线绘制）完全未触发精修，需把框架级像素坐标二次确认能力覆盖到拖拽首末点，默认关闭时行为保持不变 |
 | 2026-12-29 | §4.2 / §7.4 / §14：AX 元素表新增应用菜单栏提取（根节点 `kAXMenuBarAttribute` 的 `AXMenuBarItem` 及已展开菜单的 `AXMenuItem`）；菜单栏项与已展开菜单项追加在所有窗口元素之后（`windowIndex` 排在窗口之后，只在窗口控件未占满 `ax.max_elements` 时使用剩余配额），`label` 取 `AXTitle` 截断 64 字符、空标题分隔符跳过，已展开菜单沿 `AXMenu → AXMenuItem` 最多下探 6 层并受 `ax.max_nodes` / `ax.budget_ms` 约束，坐标走 `frame.mapping.toShot`；`ElementCompaction.preference` 把 `menubaritem` 与 `menuitem` 列为最具体控件，纯逻辑抽为 `MenuBarElements` 与 `ElementReadingOrder`；`noControls` 缓存仍只按窗口元素计数与判定；§13 自检 988 → 1025 项（合并 #13 提示词规则后）；§14 移除菜单栏未进元素表的未决项 | 元素表此前只有窗口工具栏控件，模型无法用元素编号操作菜单栏与展开菜单，只能盲点屏幕顶部坐标导致菜单类任务失败 |
 | 2026-12-29 | §4.3 system 规则新增终端单行命令与真实路径确认、`say` 不等于界面或文件产出、长字体/选项面板用键盘或搜索定位、连续无变化或空响应自纠错等通用约束；`PromptChecks` 补 16 项短语断言并保持 case 禁用词覆盖；§13 自检 988 → 1004 项 | 失败会话复盘：模型在终端反复使用臆测路径与带换行的长命令、连续多步重复点击无变化、只输出 `say` 记录结果而未实际生成目标文件、长字体列表面板反复滚动盲点并出现空响应；新增完全通用的应用级规则以提升稳健性 |

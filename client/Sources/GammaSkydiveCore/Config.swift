@@ -263,6 +263,8 @@ public struct Config: Codable, Equatable, Sendable {
         public var verifyBeforeDone: Bool = true
         public var driftCompensation: Bool = false
         public var driftCompensationMaxPx: Int = 400
+        public var coordinateRefinement: Bool = false
+        public var coordinateRefinementRadius: Int = 240
 
         public init() {}
 
@@ -273,6 +275,8 @@ public struct Config: Codable, Equatable, Sendable {
             case verifyBeforeDone = "verify_before_done"
             case driftCompensation = "drift_compensation"
             case driftCompensationMaxPx = "drift_compensation_max_px"
+            case coordinateRefinement = "coordinate_refinement"
+            case coordinateRefinementRadius = "coordinate_refinement_radius"
         }
 
         public init(from decoder: Decoder) throws {
@@ -285,6 +289,10 @@ public struct Config: Codable, Equatable, Sendable {
             driftCompensation = try d.decodeIfPresent(Bool.self, forKey: .driftCompensation) ?? def.driftCompensation
             driftCompensationMaxPx = try d.decodeIfPresent(Int.self, forKey: .driftCompensationMaxPx)
                 ?? def.driftCompensationMaxPx
+            coordinateRefinement = try d.decodeIfPresent(Bool.self, forKey: .coordinateRefinement)
+                ?? def.coordinateRefinement
+            coordinateRefinementRadius = try d.decodeIfPresent(Int.self, forKey: .coordinateRefinementRadius)
+                ?? def.coordinateRefinementRadius
         }
     }
 
@@ -383,7 +391,8 @@ public struct Config: Codable, Equatable, Sendable {
         "prompt": ["temperature", "top_p", "max_tokens", "max_elements", "history_limit", "verify_max_tokens", "coordinate_grid",
                    "coordinate_grid_interval", "thinking"],
         "loop": ["max_steps", "max_actions_per_step", "no_progress_limit", "verify_before_done",
-                 "drift_compensation", "drift_compensation_max_px"],
+                 "drift_compensation", "drift_compensation_max_px",
+                 "coordinate_refinement", "coordinate_refinement_radius"],
         "log": ["dir", "retain_days"],
     ]
 
@@ -454,6 +463,9 @@ public struct Config: Codable, Equatable, Sendable {
         guard (1...20).contains(loop.noProgressLimit) else { throw ConfigError.invalidValue("loop.no_progress_limit") }
         guard (0...1600).contains(loop.driftCompensationMaxPx) else {
             throw ConfigError.invalidValue("loop.drift_compensation_max_px")
+        }
+        guard (100...600).contains(loop.coordinateRefinementRadius) else {
+            throw ConfigError.invalidValue("loop.coordinate_refinement_radius")
         }
         guard log.retainDays >= 0 else { throw ConfigError.invalidValue("log.retain_days") }
         guard URL(string: transport.baseURL) != nil else { throw ConfigError.invalidValue("transport.base_url") }

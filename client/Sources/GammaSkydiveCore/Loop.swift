@@ -93,6 +93,12 @@ private final class StepContext {
     }
 }
 
+private enum PointRefineOutcome: Sendable {
+    case refined(Point)
+    case keep
+    case skipped(String)
+}
+
 public final class Loop {
     public enum Outcome: String, Sendable {
         case done, failed, stopped, noProgress = "no_progress", exhausted
@@ -641,7 +647,12 @@ public final class Loop {
             return .stopStream
         }
 
-        let executedAction = compensatedAction(action, context: ctx)
+        let refined = await refinedAction(action, context: ctx)
+        if !ctx.session.isCurrent(ctx.token) || ctx.session.status == .stopping {
+            deps.transport.cancel()
+            return .finish(TaskResult(outcome: .stopped, steps: ctx.step, reason: "stopped"))
+        }
+        let executedAction = compensatedAction(refined, context: ctx)
         let started = deps.clock.now()
         ctx.lastActionFrame = ctx.frame
         let result = await deps.runner.run(executedAction, frame: ctx.frame, table: ctx.table)
@@ -709,6 +720,121 @@ public final class Loop {
             return .stopStream
         }
         return .proceed
+    }
+
+    /// Before a pixel-addressed action runs, crop and enlarge a window around
+    /// its target from the model's frame and ask the model to confirm or
+    /// correct the original-frame coordinate. Disabled unless
+    /// `loop.coordinate_refinement` is true; element-addressed actions, scroll,
+    /// point and semantic verbs are untouched. Single-point actions (`click`,
+    /// `double`, `right`, `move`) send one request; `drag` sends one request
+    /// each for its start and end points in parallel (intermediate `via`
+    /// waypoints are kept as-is), so a drag costs at most one 4 s deadline.
+    /// Refinement runs before drift compensation so the shifted action is
+    /// already on the model frame coordinates that drift compensation compares
+    /// against the fresh frame. Timeouts, request failures and unparsable
+    /// replies silently keep the original coordinate of the affected point.
+    private func refinedAction(_ action: Action, context ctx: StepContext) async -> Action {
+        guard deps.config.loop.coordinateRefinement else { return action }
+        if let point = CoordinateRefiner.refinablePoint(action) {
+            let outcome = await refinePoint(point, verb: action.verb.rawValue, context: ctx)
+            emit(refinementEvent(outcome, original: point, label: nil))
+            guard case .refined(let refined) = outcome else { return action }
+            var out = action
+            out.target = .point(refined)
+            return out
+        }
+        if let endpoints = CoordinateRefiner.refinableDragEndpoints(action) {
+            let startPrep = refinementRequest(point: endpoints.start, verb: "drag start", context: ctx)
+            let endPrep = refinementRequest(point: endpoints.end, verb: "drag end", context: ctx)
+            let startOutcome: PointRefineOutcome
+            let endOutcome: PointRefineOutcome
+            if let startPrep, let endPrep {
+                let transport = deps.transport
+                async let s = Loop.refinementOutcome(transport: transport, request: startPrep.request,
+                                                     region: startPrep.region)
+                async let e = Loop.refinementOutcome(transport: transport, request: endPrep.request,
+                                                     region: endPrep.region)
+                let pair = await (s, e)
+                startOutcome = pair.0
+                endOutcome = pair.1
+            } else {
+                startOutcome = .skipped("decode_failed")
+                endOutcome = .skipped("decode_failed")
+            }
+            emit(refinementEvent(startOutcome, original: endpoints.start, label: "drag start"))
+            emit(refinementEvent(endOutcome, original: endpoints.end, label: "drag end"))
+            let newStart: Point?
+            let newEnd: Point?
+            if case .refined(let p) = startOutcome { newStart = p } else { newStart = nil }
+            if case .refined(let p) = endOutcome { newEnd = p } else { newEnd = nil }
+            return CoordinateRefiner.replacingDragEndpoints(action, start: newStart, end: newEnd) ?? action
+        }
+        return action
+    }
+
+    private func refinementRequest(point: Point, verb: String,
+                                   context ctx: StepContext) -> (request: ChatRequest,
+                                                                 region: CoordinateRefiner.CropRegion)?
+    {
+        guard let crop = CoordinateRefiner.crop(
+            jpeg: ctx.frame.jpeg, center: point,
+            radius: deps.config.loop.coordinateRefinementRadius)
+        else { return nil }
+        let request = CoordinateRefiner.refineRequest(
+            task: ctx.task, point: point, verb: verb,
+            cropJPEG: crop.jpeg, region: crop.region)
+        return (request, crop.region)
+    }
+
+    private func refinePoint(_ point: Point, verb: String,
+                             context ctx: StepContext) async -> PointRefineOutcome
+    {
+        guard let prep = refinementRequest(point: point, verb: verb, context: ctx) else {
+            return .skipped("decode_failed")
+        }
+        return await Loop.refinementOutcome(transport: deps.transport, request: prep.request,
+                                            region: prep.region)
+    }
+
+    private static func refinementOutcome(transport: ModelTransport, request: ChatRequest,
+                                          region: CoordinateRefiner.CropRegion) async -> PointRefineOutcome
+    {
+        let outcome = await CoordinateRefiner.withTimeout(seconds: CoordinateRefiner.timeoutSeconds) {
+            try await transport.complete(request)
+        }
+        let response: CompletionResult
+        switch outcome {
+        case .value(let result):
+            response = result
+        case .timedOut:
+            return .skipped("timeout")
+        case .failed:
+            return .skipped("request_failed")
+        }
+        guard let refinement = CoordinateRefiner.parse(response.text, region: region) else {
+            return .skipped("unparsable")
+        }
+        switch refinement {
+        case .keep:
+            return .keep
+        case .point(let refined):
+            return .refined(refined)
+        }
+    }
+
+    private func refinementEvent(_ outcome: PointRefineOutcome, original: Point,
+                                 label: String?) -> String
+    {
+        let prefix = label.map { "coordinate_refinement: \($0) " } ?? "coordinate_refinement: "
+        switch outcome {
+        case .refined(let refined):
+            return "\(prefix)\(original.x),\(original.y) -> \(refined.x),\(refined.y)"
+        case .keep:
+            return "\(prefix)keep \(original.x),\(original.y)"
+        case .skipped(let reason):
+            return "\(prefix)skip \(reason)"
+        }
     }
 
     /// Before a coordinate action runs, compare the model's frame with the
