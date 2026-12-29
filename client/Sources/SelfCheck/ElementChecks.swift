@@ -104,6 +104,17 @@ func elementChecks() {
     check.expect(!MenuBarElements.accepts(label: "", box: [10, 2, 40, 24]), "separator label skipped")
     check.expect(!MenuBarElements.accepts(label: "文件", box: nil), "menu row needs box")
     check.expectEqual(MenuBarElements.windowIndex(windowCount: 3), 3, "menu window index after windows")
+    check.expect(MenuBarElements.budgetMS > 0, "menu bar has its own time budget")
+    check.expectEqual(MenuBarElements.nodeBudget(configuredMaxNodes: 4000), MenuBarElements.maxNodes,
+                      "menu node budget ignores window seen")
+    check.expectEqual(MenuBarElements.nodeBudget(configuredMaxNodes: 100), 100,
+                      "menu node budget respects smaller ax.max_nodes")
+    check.expectEqual(MenuBarElements.nodeBudget(configuredMaxNodes: 0), 0,
+                      "menu node budget can be zero")
+    check.expectEqual(MenuBarElements.deadline(nowNanos: 5_000_000_000), 5_100_000_000,
+                      "menu deadline starts fresh")
+    check.expect(MenuBarElements.deadline(nowNanos: 5_000_000_000) > 5_000_000_000,
+                 "menu deadline is in the future")
 
     // Menu bar rows survive compaction against their inner text echo.
     let barItem = element(8, role: "menubaritem", label: "文件", box: [320, 0, 44, 24])

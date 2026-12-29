@@ -283,6 +283,16 @@ public final class AXElementSource: ElementSource {
         {
             return empty(frame)
         }
+        // Read the menu bar first with its own small budget: a heavy window
+        // tree must not starve the app menu bar, and the rows are still
+        // appended after window controls below.
+        let menuDeadline = MenuBarElements.deadline(nowNanos: DispatchTime.now().uptimeNanoseconds)
+        let menuRows = collectMenuBar(
+            root: root, frame: frame,
+            windowIndex: MenuBarElements.windowIndex(windowCount: queue.count),
+            nodeBudget: MenuBarElements.nodeBudget(configuredMaxNodes: options.maxNodes),
+            expired: { DispatchTime.now().uptimeNanoseconds >= menuDeadline })
+
         var found: [(Element, AXNode, Double, Int, Bool)] = []
         var seen = 0
         let webOnly = app.bundleIdentifier.map { AXElementSource.browserBundles.contains($0) } ?? false
@@ -394,14 +404,11 @@ public final class AXElementSource: ElementSource {
         }
 
         // The app menu bar is app-level and appended after window controls, so
-        // it only spends leftover budget and never changes the noControls
-        // verdict below (which counts window elements only).
+        // it only spends leftover element quota and never changes the
+        // noControls verdict below (which counts window elements only).
         let windowFoundCount = found.count
         let windowTruncated = seen >= options.maxNodes || overBudget()
-        let menuWindow = MenuBarElements.windowIndex(windowCount: queue.count)
-        found.append(contentsOf: collectMenuBar(
-            root: root, frame: frame, windowIndex: menuWindow,
-            nodeBudget: max(0, options.maxNodes - seen), overBudget: overBudget))
+        found.append(contentsOf: menuRows)
 
         found.sort { a, b in
             if a.3 != b.3 { return a.3 < b.3 }
@@ -475,7 +482,7 @@ public final class AXElementSource: ElementSource {
     /// zero-size frames, and their `AXMenu` nodes are skipped before descending).
     private func collectMenuBar(
         root: AXNode, frame: Frame, windowIndex: Int, nodeBudget: Int,
-        overBudget: () -> Bool
+        expired: () -> Bool
     ) -> [(Element, AXNode, Double, Int, Bool)] {
         guard nodeBudget > 0,
               let raw = root.attr(kAXMenuBarAttribute),
@@ -488,7 +495,7 @@ public final class AXElementSource: ElementSource {
         var visited: [AXUIElement] = []
         var out: [(Element, AXNode, Double, Int, Bool)] = []
         while head < queue.count {
-            if seen >= nodeBudget || overBudget() { break }
+            if seen >= nodeBudget || expired() { break }
             let (node, depth) = queue[head]
             head += 1
             if visited.contains(where: { CFEqual($0, node.element) }) { continue }
