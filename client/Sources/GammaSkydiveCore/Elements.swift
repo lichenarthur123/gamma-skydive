@@ -156,11 +156,72 @@ public enum ElementCompaction {
     static func preference(_ e: Element) -> Int {
         switch e.role {
         case "textfield", "textarea", "searchfield", "combobox", "button", "checkbox",
-             "radio", "popup", "menubutton", "menuitem", "tab", "link", "slider", "colorwell":
+             "radio", "popup", "menubutton", "menuitem", "menubaritem", "tab", "link",
+             "slider", "colorwell":
             return 8
         case "cell": return 6
         case "row": return 4
         default: return 2
+        }
+    }
+}
+
+/// Pure rules for the application menu bar rows `AXElementSource.build`
+/// appends after window controls (see `docs/client-skeleton.md` §4.2).
+public enum MenuBarElements {
+    /// Menu subtree depth cap: top-level bar item (0) → menu (1) → item (2)
+    /// → submenu (3) → item (4), and so on up to this depth.
+    public static let maxDepth = 6
+
+    /// Whether a normalized role is emitted as a menu row.
+    public static func isRowRole(_ normalizedRole: String) -> Bool {
+        normalizedRole == "menubaritem" || normalizedRole == "menuitem"
+    }
+
+    /// Whether the walk descends into a menu node. Closed `AXMenu` nodes have
+    /// no visible frame and are skipped before their items are read; open
+    /// menus expose a real frame and their rows are collected.
+    public static func shouldDescend(normalizedRole: String, hasValidFrame: Bool, depth: Int) -> Bool {
+        guard depth < maxDepth else { return false }
+        if normalizedRole == "menu" { return hasValidFrame }
+        return normalizedRole == "menubar" || isRowRole(normalizedRole)
+    }
+
+    /// A menu row needs a mapped box inside the shot and a non-empty label;
+    /// separators and hidden rows carry neither.
+    public static func accepts(label: String, box: [Double]?) -> Bool {
+        guard !label.isEmpty, let box, box.count == 4 else { return false }
+        return box[2] > 0 && box[3] > 0
+    }
+
+    /// Window index shared by menu rows; strictly after every window index
+    /// `0..<windowCount`, so they sort and trim after window controls.
+    public static func windowIndex(windowCount: Int) -> Int {
+        max(0, windowCount)
+    }
+}
+
+/// Final numbering order of the element table.
+public enum ElementReadingOrder {
+    /// Indices of `elements` ordered by window index, then reading order
+    /// (row bucket, x, area descending, role, label, original order).
+    public static func order(elements: [Element], windowIndex: [Int]) -> [Int] {
+        func boxValue(_ e: Element, _ i: Int) -> Double { i < e.box.count ? e.box[i] : 0 }
+        return elements.indices.sorted { i, j in
+            let a = elements[i], b = elements[j]
+            let wa = i < windowIndex.count ? windowIndex[i] : 0
+            let wb = j < windowIndex.count ? windowIndex[j] : 0
+            if wa != wb { return wa < wb }
+            let ra = Int((boxValue(a, 1) / 8).rounded(.down))
+            let rb = Int((boxValue(b, 1) / 8).rounded(.down))
+            if ra != rb { return ra < rb }
+            let ax = boxValue(a, 0), bx = boxValue(b, 0)
+            if ax != bx { return ax < bx }
+            let aa = boxValue(a, 2) * boxValue(a, 3), ba = boxValue(b, 2) * boxValue(b, 3)
+            if aa != ba { return aa > ba }
+            if a.role != b.role { return a.role < b.role }
+            if a.label != b.label { return a.label < b.label }
+            return i < j
         }
     }
 }

@@ -324,6 +324,7 @@ data: [DONE]
 
 - `system`：固定规则、动作 DSL 语义、`caps`；固定规则含通用目标优化规则（任务文本提及评分、等级、排名、可选收集物/加分项或要求高分时，在完成全部必选要求的前提下主动争取可选加分与额外目标、优化结果质量，不只满足最低通过条件；尝试可选目标有失败风险时不影响必选目标，措辞通用、不含具体 case 名词）
 - `user`：`content` 数组 = 文本（任务 + `[elements]` + `[history]` + `[notes]`）+ 1 张 `image_url` 截图（data URL；客户端可在上传前按 `prompt.coordinate_grid=true` 与 `prompt.coordinate_grid_interval` 叠加坐标网格，宽高与坐标系不变，服务端原样转发）；`[notes]` 可含客户端 arenabench 事件日志生成的观察注记（如 `观察：游戏事件：…`），服务端按普通文本原样转发
+- `[elements]` 由客户端生成：除当前窗口/焦点窗口控件外，客户端还会在末尾追加应用菜单栏顶层项（`menubaritem`）与已展开菜单项（`menuitem`）；服务端按普通文本原样转发，白名单字段与请求结构不变
 - 请求参数：`temperature=0.1`、`top_p=0.9`、`max_tokens=512`、`stream=true`、`stream_options.include_usage=true`、`chat_template_kwargs.enable_thinking=<prompt.thinking>`（默认 `false`；`done` 校验恒为 `false`）、`guided_grammar=ActionsGrammar.ebnf`
 
 字段定义、截断规则与请求示例见 `docs/client-skeleton.md` §4.3、§6。
@@ -638,3 +639,4 @@ WantedBy=multi-user.target
 | 2026-12-29 | §4.2 / §5.2 / §5.3 / §5.7 / §6 / §11 / §13.6 同步客户端新增 `prompt.thinking`（默认 `false`）与 `prompt.coordinate_grid_interval`（默认 100）：动作生成请求的 `chat_template_kwargs.enable_thinking` 跟随 `prompt.thinking`，`done` 校验请求恒为 `false`；动作生成截图坐标网格按 `coordinate_grid_interval` 绘制，服务端原样转发图片；跨端 API 字段、请求结构与白名单不变 | 客户端将感知与推理参数化，默认行为与旧版一致，服务端无需改动 |
 | 2026-12-29 | §4.2 / §4.4 / §6.1 / §13.6 同步客户端 `prompt.max_tokens` 校验范围 1–512 → 1–8192（默认 512，thinking 开启时建议调大），网关 `max_tokens` 上限与验收用例同步为 8192 / `max_tokens=8193` 返回 400；API 字段与白名单不变 | 真实 qwen 端点开启 `prompt.thinking` 时 512 token 被思考过程耗尽导致 `content` 为空，客户端放宽动作生成输出上限后跨端限制同步 |
 | 2026-12-29 | §6 同步客户端 `stepRules` 新增的通用目标优化规则：任务文本提及评分/等级/排名/可选收集物或加分项或要求高分时，在完成全部必选要求的前提下主动争取可选加分与额外目标、优化结果质量，不只满足最低通过条件；可选目标有失败风险时不影响必选目标，措辞不含具体 case 名词；跨端 API 字段、请求结构与白名单不变，服务端原样转发 | 高分辨率配置下视觉关卡只做刚好能过的最少动作、不争取任务文本提到的可选加分目标，客户端新增完全通用的目标优化规则 |
+| 2026-12-29 | §6 说明客户端 `[elements]` 末尾可含应用菜单栏顶层项与已展开菜单项（`menubaritem` / `menuitem`），仅在客户端本地 AX 提取；跨端 API 字段、请求结构与白名单不变 | 客户端元素表补菜单栏与已展开菜单项，服务端仅透传提示词文本 |
