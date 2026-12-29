@@ -641,7 +641,12 @@ public final class Loop {
             return .stopStream
         }
 
-        let executedAction = compensatedAction(action, context: ctx)
+        let refined = await refinedAction(action, context: ctx)
+        if !ctx.session.isCurrent(ctx.token) || ctx.session.status == .stopping {
+            deps.transport.cancel()
+            return .finish(TaskResult(outcome: .stopped, steps: ctx.step, reason: "stopped"))
+        }
+        let executedAction = compensatedAction(refined, context: ctx)
         let started = deps.clock.now()
         ctx.lastActionFrame = ctx.frame
         let result = await deps.runner.run(executedAction, frame: ctx.frame, table: ctx.table)
@@ -709,6 +714,59 @@ public final class Loop {
             return .stopStream
         }
         return .proceed
+    }
+
+    /// Before a pixel-addressed single-point action runs, crop and enlarge a
+    /// window around its target from the model's frame and ask the model to
+    /// confirm or correct the original-frame coordinate. Disabled unless
+    /// `loop.coordinate_refinement` is true; element-addressed actions, drag,
+    /// scroll, point and semantic verbs are untouched. Refinement runs before
+    /// drift compensation so the shifted action is already on the model frame
+    /// coordinates that drift compensation compares against the fresh frame.
+    /// Timeouts, request failures and unparsable replies silently keep the
+    /// original coordinate.
+    private func refinedAction(_ action: Action, context ctx: StepContext) async -> Action {
+        guard deps.config.loop.coordinateRefinement,
+              let point = CoordinateRefiner.refinablePoint(action) else { return action }
+        guard let crop = CoordinateRefiner.crop(
+            jpeg: ctx.frame.jpeg, center: point,
+            radius: deps.config.loop.coordinateRefinementRadius)
+        else {
+            emit("coordinate_refinement: skip decode_failed")
+            return action
+        }
+        let request = CoordinateRefiner.refineRequest(
+            task: ctx.task, point: point, verb: action.verb.rawValue,
+            cropJPEG: crop.jpeg, region: crop.region)
+        let transport = deps.transport
+        let outcome = await CoordinateRefiner.withTimeout(seconds: CoordinateRefiner.timeoutSeconds) {
+            try await transport.complete(request)
+        }
+        let response: CompletionResult
+        switch outcome {
+        case .value(let result):
+            response = result
+        case .timedOut:
+            emit("coordinate_refinement: skip timeout")
+            return action
+        case .failed:
+            emit("coordinate_refinement: skip request_failed")
+            return action
+        }
+        guard let refinement = CoordinateRefiner.parse(response.text, region: crop.region) else {
+            emit("coordinate_refinement: skip unparsable")
+            return action
+        }
+        switch refinement {
+        case .keep:
+            emit("coordinate_refinement: keep \(point.x),\(point.y)")
+            return action
+        case .point(let refined):
+            emit("coordinate_refinement: \(point.x),\(point.y) -> \(refined.x),\(refined.y)")
+            var out = action
+            out.target = .point(refined)
+            return out
+        }
     }
 
     /// Before a coordinate action runs, compare the model's frame with the

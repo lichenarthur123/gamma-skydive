@@ -15,6 +15,7 @@ suite("grammar") { grammarChecks() }
 suite("completion") { completionChecks() }
 suite("verify") { verifyChecks() }
 suite("bench") { benchChecks() }
+await suite("coordinate refinement") { await coordinateRefinerChecks() }
 await suite("loop") { await loopChecks() }
 
 print("")
