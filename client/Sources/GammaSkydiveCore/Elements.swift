@@ -172,6 +172,24 @@ public enum MenuBarElements {
     /// Menu subtree depth cap: top-level bar item (0) → menu (1) → item (2)
     /// → submenu (3) → item (4), and so on up to this depth.
     public static let maxDepth = 6
+    /// Independent time budget for the menu bar walk, not shared with the
+    /// window walk, so a slow window tree cannot starve the menu bar.
+    public static let budgetMS = 100
+    /// Independent node cap for the menu bar walk; still bounded by
+    /// `ax.max_nodes` when that is configured smaller.
+    public static let maxNodes = 400
+
+    /// Menu bar node budget: independent of how many nodes the window walk
+    /// already consumed, but never above the configured `ax.max_nodes`.
+    public static func nodeBudget(configuredMaxNodes: Int) -> Int {
+        max(0, min(configuredMaxNodes, maxNodes))
+    }
+
+    /// Deadline for a menu bar walk that starts at `nowNanos`, with a fresh
+    /// budget unaffected by elapsed window-walk time.
+    public static func deadline(nowNanos: UInt64) -> UInt64 {
+        nowNanos &+ UInt64(max(0, budgetMS)) * 1_000_000
+    }
 
     /// Whether a normalized role is emitted as a menu row.
     public static func isRowRole(_ normalizedRole: String) -> Bool {
