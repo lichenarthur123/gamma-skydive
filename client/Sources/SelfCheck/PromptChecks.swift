@@ -17,7 +17,11 @@ func promptChecks() {
     check.expect(!system.contains("drag 450 600 520 470 640 430 760 470 850 600"),
                  "system drops fixed numeric drag example")
     check.expect(system.contains("可用于连续曲线拖拽"), "system explains curved drag generically")
-    for word in ["雪地", "落水", "企鹅", "墨水", "画布", "拱形桥", "缺口"] {
+    check.expect(system.contains("评分") && system.contains("可选") && system.contains("加分"),
+                 "system encourages optional scoring and bonus goals")
+    check.expect(system.contains("不影响必选目标完成的前提下"),
+                 "system bounds optional goal attempts by required goals")
+    for word in ["雪地", "落水", "企鹅", "墨水", "画布", "拱形桥", "缺口", "鱼", "小鱼"] {
         check.expect(!system.contains(word), "system avoids case-specific word: \(word)")
         check.expect(!PromptBuilder.verifyText(task: "t", actions: ["click #1"]).contains(word),
                      "verify text avoids case-specific word: \(word)")
