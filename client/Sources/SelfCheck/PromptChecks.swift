@@ -53,7 +53,17 @@ func promptChecks() {
                  "system forbids resending identical action")
     check.expect(system.contains("不要输出空响应"),
                  "system forbids empty responses")
-    for word in ["雪地", "落水", "企鹅", "墨水", "画布", "拱形桥", "缺口", "鱼", "小鱼"] {
+    check.expect(system.contains("先按名称从 menubaritem 中选择与目标功能语义对应的那一项"),
+                 "system explains choosing menubaritem by name")
+    check.expect(system.contains("从 [elements] 的 menuitem 列表中点击名称匹配的项"),
+                 "system explains clicking matching menuitem after menu opens")
+    check.expect(system.contains("不要在同一个 menubaritem 与 esc 之间反复切换"),
+                 "system forbids toggling one menubaritem and esc")
+    check.expect(system.contains("同一 menubaritem 或同一坐标连续点击无变化或结果被 BLOCKED 时"),
+                 "system explains wrong menu target detection")
+    check.expect(system.contains("应改选名称不同的菜单项或换用其它方式"),
+                 "system explains switching menu items after wrong target")
+    for word in ["雪地", "落水", "企鹅", "墨水", "画布", "拱形桥", "缺口", "鱼", "小鱼", "桥", "杯"] {
         check.expect(!system.contains(word), "system avoids case-specific word: \(word)")
         check.expect(!PromptBuilder.verifyText(task: "t", actions: ["click #1"]).contains(word),
                      "verify text avoids case-specific word: \(word)")
