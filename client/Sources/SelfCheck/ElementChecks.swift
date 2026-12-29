@@ -78,4 +78,53 @@ func elementChecks() {
 
     let unnamed = element(7, label: "", value: "", box: [800, 60, 136, 36])
     check.expectEqual(ElementCompaction.keep([unnamed, unnamed]).count, 2, "unlabeled kept")
+
+    // Menu bar roles normalize and stay pressable.
+    check.expectEqual(ElementRole.normalize("AXMenuBarItem"), "menubaritem", "role menubaritem")
+    check.expectEqual(ElementRole.normalize("AXMenuItem"), "menuitem", "role menuitem")
+    check.expect(ElementRole.pressRoles.contains(ElementRole.normalize("AXMenuBarItem")),
+                 "menubaritem is pressable")
+    check.expect(ElementRole.pressRoles.contains(ElementRole.normalize("AXMenuItem")),
+                 "menuitem is pressable")
+    check.expect(MenuBarElements.isRowRole("menubaritem"), "menu bar row role")
+    check.expect(MenuBarElements.isRowRole("menuitem"), "menu item row role")
+    check.expect(!MenuBarElements.isRowRole("button"), "button is not a menu row")
+    check.expect(MenuBarElements.shouldDescend(normalizedRole: "menubaritem", hasValidFrame: true, depth: 0),
+                 "descend into menu bar item")
+    check.expect(MenuBarElements.shouldDescend(normalizedRole: "menu", hasValidFrame: true, depth: 1),
+                 "descend into open menu")
+    check.expect(!MenuBarElements.shouldDescend(normalizedRole: "menu", hasValidFrame: false, depth: 1),
+                 "skip closed menu")
+    check.expect(MenuBarElements.shouldDescend(normalizedRole: "menuitem", hasValidFrame: true, depth: 2),
+                 "descend into menu item submenu")
+    check.expect(!MenuBarElements.shouldDescend(normalizedRole: "menuitem", hasValidFrame: true,
+                                                depth: MenuBarElements.maxDepth),
+                 "menu depth cap")
+    check.expect(MenuBarElements.accepts(label: "文件", box: [10, 2, 40, 24]), "menu row accepted")
+    check.expect(!MenuBarElements.accepts(label: "", box: [10, 2, 40, 24]), "separator label skipped")
+    check.expect(!MenuBarElements.accepts(label: "文件", box: nil), "menu row needs box")
+    check.expectEqual(MenuBarElements.windowIndex(windowCount: 3), 3, "menu window index after windows")
+
+    // Menu bar rows survive compaction against their inner text echo.
+    let barItem = element(8, role: "menubaritem", label: "文件", box: [320, 0, 44, 24])
+    let barEcho = element(9, role: "text", label: "", value: "文件", box: [324, 2, 20, 16])
+    check.expectEqual(ElementCompaction.keep([barItem, barEcho]), [0], "menubaritem beats its text")
+    let menuItem = element(10, role: "menuitem", label: "导出为PDF…", box: [320, 30, 220, 24])
+    let menuEcho = element(11, role: "text", label: "", value: "导出为PDF…", box: [324, 32, 100, 16])
+    check.expectEqual(ElementCompaction.keep([menuItem, menuEcho]), [0], "menuitem beats its text")
+    check.expectEqual(ElementCompaction.keep([barItem, menuItem]), [0, 1], "distinct menu rows kept")
+
+    // Menu rows sort after every window row, then by reading order.
+    let windowRow = element(12, role: "button", label: "保存", box: [800, 60, 136, 36])
+    let secondWindow = element(13, role: "button", label: "取消", box: [600, 60, 136, 36])
+    let menuTop = element(14, role: "menubaritem", label: "文件", box: [320, 0, 44, 24])
+    let menuDrop = element(15, role: "menuitem", label: "新建", box: [320, 36, 200, 24])
+    let order = ElementReadingOrder.order(
+        elements: [menuDrop, windowRow, menuTop, secondWindow],
+        windowIndex: [2, 1, 2, 0])
+    check.expectEqual(order, [3, 1, 2, 0], "window rows precede menu rows")
+    let sameRow = ElementReadingOrder.order(
+        elements: [secondWindow, windowRow],
+        windowIndex: [0, 0])
+    check.expectEqual(sameRow, [0, 1], "same row sorts by x")
 }

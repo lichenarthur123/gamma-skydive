@@ -393,6 +393,16 @@ public final class AXElementSource: ElementSource {
             if !kept.isEmpty { found = kept }
         }
 
+        // The app menu bar is app-level and appended after window controls, so
+        // it only spends leftover budget and never changes the noControls
+        // verdict below (which counts window elements only).
+        let windowFoundCount = found.count
+        let windowTruncated = seen >= options.maxNodes || overBudget()
+        let menuWindow = MenuBarElements.windowIndex(windowCount: queue.count)
+        found.append(contentsOf: collectMenuBar(
+            root: root, frame: frame, windowIndex: menuWindow,
+            nodeBudget: max(0, options.maxNodes - seen), overBudget: overBudget))
+
         found.sort { a, b in
             if a.3 != b.3 { return a.3 < b.3 }
             return a.2 > b.2
@@ -434,22 +444,12 @@ public final class AXElementSource: ElementSource {
 
         // Number in reading order (window, row, column). Numbering by box area
         // made ids shift whenever a growing value crossed a button's area.
-        func rowBucket(_ e: Element) -> Int { Int((e.box[1] / 8).rounded(.down)) }
-        collapsed.sort { a, b in
-            if a.2 != b.2 { return a.2 < b.2 }
-            let ra = rowBucket(a.0), rb = rowBucket(b.0)
-            if ra != rb { return ra < rb }
-            let ax = a.0.box[0], bx = b.0.box[0]
-            if ax != bx { return ax < bx }
-            let aa = a.0.box[2] * a.0.box[3], ba = b.0.box[2] * b.0.box[3]
-            if aa != ba { return aa > ba }
-            if a.0.role != b.0.role { return a.0.role < b.0.role }
-            if a.0.label != b.0.label { return a.0.label < b.0.label }
-            return a.0.n < b.0.n
-        }
+        let readingOrder = ElementReadingOrder.order(
+            elements: collapsed.map(\.0), windowIndex: collapsed.map(\.2))
         var ordered: [Element] = []
         var orderedRefs: [Int: AXNode] = [:]
-        for (index, item) in collapsed.enumerated() {
+        for (index, i) in readingOrder.enumerated() {
+            let item = collapsed[i]
             var e = item.0
             e.n = index + 1
             ordered.append(e)
@@ -466,9 +466,62 @@ public final class AXElementSource: ElementSource {
             nodes.removeValue(forKey: order.removeFirst())
         }
         lock.unlock()
-        updateNoControls(cacheKey, found: found.count,
-                         truncated: seen >= options.maxNodes || overBudget())
+        updateNoControls(cacheKey, found: windowFoundCount, truncated: windowTruncated)
         return table
+    }
+
+    /// Reads the app's `AXMenuBar`: top-level `AXMenuBarItem`s plus the
+    /// `AXMenuItem`s of any menu that is currently open (closed menus expose
+    /// zero-size frames, and their `AXMenu` nodes are skipped before descending).
+    private func collectMenuBar(
+        root: AXNode, frame: Frame, windowIndex: Int, nodeBudget: Int,
+        overBudget: () -> Bool
+    ) -> [(Element, AXNode, Double, Int, Bool)] {
+        guard nodeBudget > 0,
+              let raw = root.attr(kAXMenuBarAttribute),
+              CFGetTypeID(raw) == AXUIElementGetTypeID()
+        else { return [] }
+        let menuBar = AXNode(raw as! AXUIElement)
+        var queue: [(AXNode, Int)] = menuBar.children.map { ($0, 0) }
+        var head = 0
+        var seen = 0
+        var visited: [AXUIElement] = []
+        var out: [(Element, AXNode, Double, Int, Bool)] = []
+        while head < queue.count {
+            if seen >= nodeBudget || overBudget() { break }
+            let (node, depth) = queue[head]
+            head += 1
+            if visited.contains(where: { CFEqual($0, node.element) }) { continue }
+            visited.append(node.element)
+            seen += 1
+
+            let normalized = ElementRole.normalize(node.role)
+            let g = node.frame
+            let validFrame = g.map { $0.width > 1 && $0.height > 1 } ?? false
+            if MenuBarElements.isRowRole(normalized), validFrame, let g,
+               let min = frame.mapping.toShot(Double(g.minX), Double(g.minY)),
+               let max = frame.mapping.toShot(Double(g.maxX), Double(g.maxY)),
+               max.x > min.x, max.y > min.y
+            {
+                let box = [Double(min.x), Double(min.y), Double(max.x - min.x), Double(max.y - min.y)]
+                let label = [node.title, node.label].first(where: { !$0.isEmpty }) ?? ""
+                if MenuBarElements.accepts(label: label, box: box) {
+                    let center = [box[0] + box[2] / 2, box[1] + box[3] / 2]
+                    let element = Element(
+                        n: 0, pid: node.pid, role: normalized,
+                        label: String(label.prefix(64)), value: "",
+                        box: box, center: center, enabled: node.enabled,
+                        secure: false, window: "", focused: false)
+                    out.append((element, node, box[2] * box[3], windowIndex, false))
+                }
+            }
+            if MenuBarElements.shouldDescend(
+                normalizedRole: normalized, hasValidFrame: validFrame, depth: depth)
+            {
+                for child in node.children { queue.append((child, depth + 1)) }
+            }
+        }
+        return out
     }
 
     /// Remembers "this window has no usable controls" so a canvas-like app does

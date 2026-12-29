@@ -250,7 +250,7 @@ client/
 |---|---|---|
 | `id` | int | 本表内编号，从 1 开始 |
 | `pid` | int | 所属进程，执行时校验 |
-| `role` | string | `button` / `textfield` / `menuitem` / `link` / `checkbox` / `cell` / `row` / `image` … |
+| `role` | string | `button` / `textfield` / `menubaritem` / `menuitem` / `link` / `checkbox` / `cell` / `row` / `image` … |
 | `label` | string | 可读标签，截断到 64 字符；自身无 `title` / `description` / `identifier` 时回退取子节点文本（最多两层） |
 | `value` | string | 当前值，截断到 60 字符；`secure=true` 时恒为空；文本类控件按 `ElementRole.displayValue` 剥掉开头重复的 `AXPlaceholderValue` 及零宽填充字符；终端（`com.apple.Terminal`）前台窗口的 `textarea` 是例外，保留 `displayValue` 结果末尾最多 4000 字符并去掉首尾空白 |
 | `box` | [x, y, w, h] | 截图像素坐标 |
@@ -277,6 +277,7 @@ ElementTable { id: string, frame_id: string, built_ts: int, elements: [Element] 
 - 同一控件被暴露多次时只保留一条：标签（`label`，为空时取 `value`）相同、且较小盒子的 80% 以上被另一盒子覆盖，视为同一个控件；保留顺序为 可编辑/可点击控件 > `cell` > `row` > 静态 `text`。典型来源是访达侧栏的 `row` + `cell` + 文本三份回声；不去重会占掉三分之一以上的 `ax.max_elements`。标签回填之后会再折叠一次：行/单元格从子节点继承标签后才与内部的链接、静态文本成为同标签重叠项，此时保留更可操作的那条（`link` > `cell` > `row` > `text`）；Safari 网页表格里同一行的 `AXCell` 与 `AXLink` 就是这样折叠成一条 `link` 的。
 - 图标视图里的文件是 `AXImage`：带非空标题（或描述）且暴露 `AXOpen` / `AXPress` 时进表，`role` 记为 `image`。列表视图里的同名文件则是 `cell`。
 - 终端（`com.apple.Terminal`）前台窗口的 `textarea` 是覆盖整个回滚缓冲的 `AXTextArea`：输出变长后其 `AXFrame` 顶部会超出屏幕（坐标越界），`frame.mapping.toShot` 会拒绝整个节点导致文本区不进元素表；提取时先把该节点 frame 裁剪到 `frame.mapping.display` 的可见范围再换算截图坐标，`value` 保留末尾最多 4000 字符（见字段表），让模型能从元素表直接读到最新命令输出。
+- 应用菜单栏追加在窗口元素之后：从目标应用根节点读取 `kAXMenuBarAttribute`，收录全部顶层 `AXMenuBarItem`（`role=menubaritem`，`label` 取 `AXTitle`）以及当前已展开菜单里的 `AXMenuItem`（`role=menuitem`，`label` 取 `AXTitle`，快捷键部分保留并截断到 64 字符；空标题的分隔符/隐藏项跳过）。未展开菜单的 `AXMenu` 无有效 frame，遍历时不展开其子树；已展开菜单沿 `AXMenu → AXMenuItem` 最多下探 6 层，受剩余 `ax.max_nodes` 与 `ax.budget_ms` 约束，并按与窗口元素相同的 `frame.mapping.toShot` 换算截图坐标；`value` 为空、`window` 为空、`secure=false`、`focused=false`。菜单栏元素的窗口序号排在所有窗口之后（`windowIndex = 窗口数`），因此编号与 `ax.max_elements` 截断中只使用窗口控件之后剩余的配额，不挤占窗口元素；菜单栏遍历使用独立节点计数，`noControls` 缓存仍只按窗口元素的数量与截断状态判定；浏览器窗口过滤也不作用于菜单栏项。
 - 执行元素动作前必须重读该元素，`pid` / `role` / `label` / `box` 任一变化即返回 `stale_target`，不注入任何事件。`label` 为空表示「没读到」，不判 stale。
 - 元素已消失同样返回 `stale_target`；不允许用表里记住的坐标回退执行。
 
@@ -661,7 +662,7 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 
 只发中心点与名称/值，不发宽高；名称与值各截断到 60 字符（终端前台窗口 `textarea` 的 `value` 保留末尾最多 4000 字符，见 §4.2）。`secure=true` 的输入框只上报存在，不上报值，其子树不读取。装饰标记的顺序固定为 `(disabled)`、`(focused)`，均位于 `@x,y` 之前；`(focused)` 表示该控件当前持有输入焦点（直接 `type` 即可输入）。文本类元素的值由 `ElementRole.displayValue` 剥掉 `AXPlaceholderValue` 占位文本后显示，`type #N` 写值前使用同一函数，保证看到的与写入的一致。
 
-元素表原始上限 `ax.max_elements`（120），按「焦点窗口优先、面积降序」截断；写入提示词时 `PromptBuilder` 再按 `prompt.max_elements`（默认 120）截断，超出时末行标注「共 N 个元素，仅列出前 M 个」。表内编号按窗口、行、列阅读顺序分配（见 §4.2）。该文本块与当前帧一一对应，编号只在当前截图内有效，客户端不跨帧复用编号。
+元素表原始上限 `ax.max_elements`（120），按「焦点窗口优先、面积降序」截断；写入提示词时 `PromptBuilder` 再按 `prompt.max_elements`（默认 120）截断，超出时末行标注「共 N 个元素，仅列出前 M 个」。表内编号按窗口、行、列阅读顺序分配（见 §4.2）；应用菜单栏顶层项（`menubaritem`）与已展开菜单项（`menuitem`）列在所有窗口元素之后。该文本块与当前帧一一对应，编号只在当前截图内有效，客户端不跨帧复用编号。
 
 ## 8. 安全门
 
@@ -851,7 +852,7 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 
 失败分类固定为四类，便于定位：定位错、理解错、执行错、验证错。
 
-自检：`cd client && swift run self-check` 跑纯逻辑检查（坐标换算、变化门控、元素表与 stale、DSL、动作文法与校验、提示词组装、截图坐标网格、`done` 文本守卫、漂移补偿、事件日志读取与观察注入、流式行缓冲、SSE 与 chunk 映射、配置与端点解析、基准评分、主循环），全绿时退出码 0；2026-12-29 为 1004 项通过。Command Line Tools 不带 XCTest，因此检查以普通可执行目标实现；迁移到 Xcode 后可平移为 XCTest。
+自检：`cd client && swift run self-check` 跑纯逻辑检查（坐标换算、变化门控、元素表与 stale、DSL、动作文法与校验、提示词组装、截图坐标网格、`done` 文本守卫、漂移补偿、事件日志读取与观察注入、流式行缓冲、SSE 与 chunk 映射、配置与端点解析、基准评分、主循环），全绿时退出码 0；2026-12-29 为 1025 项通过。Command Line Tools 不带 XCTest，因此检查以普通可执行目标实现；迁移到 Xcode 后可平移为 XCTest。
 
 ### 13.1 与服务端联调结论（2026-12-17）
 
@@ -909,7 +910,6 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 - 规划：纯文本 chat 规划请求未接入调用点（`/v1/plan` 已移除），是否恢复「每 4 步重述状态」待定；429/503/504 退避重试与空回复 temp 0 重试已接入
 - verify 失败语义：`unknown`/空/异常按无结论 fail-open、连续 `no_progress_limit` 次 `reject` 以 `failed` 结束；是否对高风险管理动作强制拦截待定
 - 提示词与 token 预算：服务端不再装配提示词，`Prompt.swift` 文案、`ActionsGrammar.swift` 与 `prompt.*` 默认值需按 stepbench/arenabench 结果迭代
-- 菜单栏：应用菜单栏（`AXMenuBar`）没有进元素表，模型只能按截图坐标点菜单栏，命中与否无法预先判断；是否按配额把顶层菜单项进表待定
 - 画布类应用：Numbers 单元格不通过 AX 暴露，元素表里没有可点的单元格；是否引入 AppleScript 兜底待定；坐标网格已实现（`prompt.coordinate_grid`，默认关闭）
 - 浏览器网页内容：Chrome 实测网页正文位于 `AXWebArea` 子树中，已通过仅保留网页子树解决浏览器外壳挤占元素表的问题；Safari 同样完整暴露网页表格、链接与静态文本。Feishu/Lark 等 Electron 应用在提升 `AXEnhancedUserInterface` 后才暴露内容区无障碍树（消息列表、聊天文本、输入框可见，见 §4.2）；该标志为应用级设置，首次读表有约 300 ms 等待，是否需要 OCR 文本元素兜底待定
 
@@ -979,4 +979,5 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 | 2026-12-29 | 新增通用配置 `prompt.coordinate_grid_interval`（int，默认 100，校验 20–200）与 `prompt.thinking`（bool，默认 false）：`ScreenshotGrid.overlay` 增加 `gridInterval` 参数并用于全部网格线与刻度标签；`PromptBuilder.stepRequest` 按 `prompt.coordinate_grid_interval` 画网格、按 `prompt.thinking` 传 `chat_template_kwargs.enable_thinking`，`verifyRequest` 保持 `false`；§4.3 / §10 / §13 同步，`ConfigChecks` / `PromptChecks` 补断言，自检 958 → 977 项 | 感知与推理能力参数化：网格间隔可按画面尺度配置，动作生成可按需开启 thinking，默认行为与旧版一致；系统提示词正文与跨端字段契约不变 |
 | 2026-12-29 | §10 / §13：`prompt.max_tokens` 校验范围 1–512 放宽到 1–8192（默认值保持 512），thinking 开启时建议调大；`ConfigChecks` 补 2048 / 4096 合法与 0 / 9000 非法断言，自检 977 → 982 项 | 真实 qwen 端点开启 `prompt.thinking` 时 512 token 被思考过程耗尽导致 `content` 为空（`empty reply: retrying with temperature 0`），需允许配置更大动作生成输出上限以实际启用 thinking |
 | 2026-12-29 | §4.3：`PromptBuilder.stepRules` 在 `done` 收尾规则前新增一条通用目标优化规则（任务含评分/等级/排名/可选收集物或加分项或要求拿高分时，在完成全部必选要求的前提下主动争取可选加分与额外目标、优化结果质量，不只做到刚好过线；可选目标有失败风险时不影响必选目标，措辞不含具体 case/应用/游戏名词）；`PromptChecks` 补关键短语断言并把 `鱼`/`小鱼` 加入 case 禁用词列表；§13 自检 982 → 988 项 | 高分辨率配置下视觉关卡只做刚好能过的最少动作、不争取任务文本提到的可选加分目标，需一条完全通用的目标优化规则提升得分 |
+| 2026-12-29 | §4.2 / §7.4 / §14：AX 元素表新增应用菜单栏提取（根节点 `kAXMenuBarAttribute` 的 `AXMenuBarItem` 及已展开菜单的 `AXMenuItem`）；菜单栏项与已展开菜单项追加在所有窗口元素之后（`windowIndex` 排在窗口之后，只在窗口控件未占满 `ax.max_elements` 时使用剩余配额），`label` 取 `AXTitle` 截断 64 字符、空标题分隔符跳过，已展开菜单沿 `AXMenu → AXMenuItem` 最多下探 6 层并受 `ax.max_nodes` / `ax.budget_ms` 约束，坐标走 `frame.mapping.toShot`；`ElementCompaction.preference` 把 `menubaritem` 与 `menuitem` 列为最具体控件，纯逻辑抽为 `MenuBarElements` 与 `ElementReadingOrder`；`noControls` 缓存仍只按窗口元素计数与判定；§13 自检 988 → 1025 项（合并 #13 提示词规则后）；§14 移除菜单栏未进元素表的未决项 | 元素表此前只有窗口工具栏控件，模型无法用元素编号操作菜单栏与展开菜单，只能盲点屏幕顶部坐标导致菜单类任务失败 |
 | 2026-12-29 | §4.3 system 规则新增终端单行命令与真实路径确认、`say` 不等于界面或文件产出、长字体/选项面板用键盘或搜索定位、连续无变化或空响应自纠错等通用约束；`PromptChecks` 补 16 项短语断言并保持 case 禁用词覆盖；§13 自检 988 → 1004 项 | 失败会话复盘：模型在终端反复使用臆测路径与带换行的长命令、连续多步重复点击无变化、只输出 `say` 记录结果而未实际生成目标文件、长字体列表面板反复滚动盲点并出现空响应；新增完全通用的应用级规则以提升稳健性 |
