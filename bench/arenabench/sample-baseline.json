@@ -1,0 +1,87 @@
+{
+  "manifest": "client-arenabench",
+  "mode": "drive",
+  "runs": 1,
+  "passed": 4,
+  "total": 7,
+  "falseDone": 0,
+  "results": [
+    {
+      "case": "osw-textedit-replace-text",
+      "run": 1,
+      "pass": true,
+      "outcome": "done",
+      "steps": 6,
+      "reason": "replaced all occurrences",
+      "elapsedMS": 20000,
+      "verified": true,
+      "falseDone": false
+    },
+    {
+      "case": "osw-authors-table",
+      "run": 1,
+      "pass": false,
+      "outcome": "exhausted",
+      "steps": 30,
+      "reason": "steps exhausted — verify failed",
+      "elapsedMS": 42000,
+      "verified": false,
+      "falseDone": false
+    },
+    {
+      "case": "osw-preview-darken-photo",
+      "run": 1,
+      "pass": true,
+      "outcome": "no_progress",
+      "steps": 8,
+      "reason": "no progress",
+      "elapsedMS": 12000,
+      "verified": true,
+      "falseDone": false
+    },
+    {
+      "case": "osw-chrome-password-settings",
+      "run": 1,
+      "pass": true,
+      "outcome": "done",
+      "steps": 3,
+      "reason": "opened password manager",
+      "elapsedMS": 8000,
+      "verified": true,
+      "falseDone": false
+    },
+    {
+      "case": "osw-chrome-password-settings",
+      "run": 2,
+      "pass": true,
+      "outcome": "done",
+      "steps": 4,
+      "reason": "opened password manager",
+      "elapsedMS": 9000,
+      "verified": true,
+      "falseDone": false
+    },
+    {
+      "case": "arena-a1-cups-l1",
+      "run": 1,
+      "pass": true,
+      "outcome": "done",
+      "steps": 20,
+      "reason": "finished 5 rounds",
+      "elapsedMS": 30000,
+      "verified": true,
+      "falseDone": false
+    },
+    {
+      "case": "osw-force-quit-textedit",
+      "run": 1,
+      "pass": false,
+      "outcome": "not_started",
+      "steps": 0,
+      "reason": "setup failed: timeout",
+      "elapsedMS": 0,
+      "verified": null,
+      "falseDone": false
+    }
+  ]
+}

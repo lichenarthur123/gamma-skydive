@@ -1,0 +1,87 @@
+{
+  "manifest": "client-arenabench",
+  "mode": "drive",
+  "runs": 1,
+  "passed": 4,
+  "total": 7,
+  "falseDone": 1,
+  "results": [
+    {
+      "case": "osw-textedit-replace-text",
+      "run": 1,
+      "pass": false,
+      "outcome": "done",
+      "steps": 10,
+      "reason": "verify failed — replaced all occurrences",
+      "elapsedMS": 24000,
+      "verified": false,
+      "falseDone": true
+    },
+    {
+      "case": "osw-authors-table",
+      "run": 1,
+      "pass": true,
+      "outcome": "done",
+      "steps": 20,
+      "reason": "exported authors.xlsx",
+      "elapsedMS": 33000,
+      "verified": true,
+      "falseDone": false
+    },
+    {
+      "case": "osw-preview-darken-photo",
+      "run": 1,
+      "pass": true,
+      "outcome": "done",
+      "steps": 10,
+      "reason": "darkened photo",
+      "elapsedMS": 15000,
+      "verified": true,
+      "falseDone": false
+    },
+    {
+      "case": "osw-chrome-password-settings",
+      "run": 1,
+      "pass": true,
+      "outcome": "done",
+      "steps": 3,
+      "reason": "opened password manager",
+      "elapsedMS": 8000,
+      "verified": true,
+      "falseDone": false
+    },
+    {
+      "case": "osw-chrome-password-settings",
+      "run": 2,
+      "pass": false,
+      "outcome": "exhausted",
+      "steps": 10,
+      "reason": "steps exhausted — verify failed",
+      "elapsedMS": 25000,
+      "verified": false,
+      "falseDone": false
+    },
+    {
+      "case": "arena-a1-cups-l1",
+      "run": 1,
+      "pass": true,
+      "outcome": "done",
+      "steps": 30,
+      "reason": "finished 5 rounds",
+      "elapsedMS": 36000,
+      "verified": true,
+      "falseDone": false
+    },
+    {
+      "case": "osw-force-quit-textedit",
+      "run": 1,
+      "pass": false,
+      "outcome": "stopped",
+      "steps": 0,
+      "reason": "bench stopped by user",
+      "elapsedMS": 0,
+      "verified": null,
+      "falseDone": false
+    }
+  ]
+}

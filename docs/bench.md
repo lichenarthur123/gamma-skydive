@@ -1,7 +1,7 @@
 # 客户端基准（Bench）
 
-- 状态：v0.9
-- 最后更新：2026-12-28
+- 状态：v0.10
+- 最后更新：2026-12-30
 - 范围：单步与完整任务（含 Skydive-Arena 视觉任务）两类基准、manifest 契约、报表与 fixture 生产流程
 - 权威性：本文档是**客户端基准契约**的权威来源。动作语法与提示词组装见 `docs/client-skeleton.md` §4.3、§7；请求字段见 `docs/server-skeleton.md` §4.2。
 
@@ -228,6 +228,8 @@ arenabench 使用 `AlwaysAllowConfirmer`，安全门的确认提示自动通过�
 | `vendor/penguin.html` | A2 的最小运行时 harness：定义 `window.Arena.register` 与 `g` 上下文（`root/level/lang/t/advanced/rand/log/on/after/every/frame/finish/cleanup/invalidate/sound/output`），加载 `penguin.js`，由 `finish(score, metrics, pass)` 上报结果并显示 `#done` 结算遮罩 |
 | `serve.py` | 本地静态服务：`--root --result --port [--bind] [--token-file]`；`GET /__health` 返回 `ok`；`GET /cups.html` / `/penguin.html` 在 `</head>` 前注入只对 `/__result` 与 `/__log` 请求附加 `X-Arena-Token` 头的 `fetch` 包装脚本；`POST /__result` 与 `POST /__log` 校验该头（不匹配返回 403），分别原子写入结果 JSON 与追加诊断 JSONL 到 `<result>.log`（单条上限 64 KiB） |
 | `verify.py` | 合并后的统一校验脚本：19 个完整任务子命令（见 §6）加 `cups` / `penguin` 两个视觉任务子命令；视觉参数 `--result`（默认 `~/Library/Caches/gamma-skydive-arena/result.json`）、`--level`、`--seed`、`--min-correct`（默认 3）、`--min-score` |
+| `score.py` | 报告评分与回归对比脚本（Python 3 标准库）：读 1 个 `ArenaBenchReport` JSON 输出评分，读 2 个（baseline + candidate）输出对比与回归清单；支持 `--manifest` / `--games` / `--json`，规则见 §5.4 |
+| `test_score.py` | `score.py` 的单元测试（`python3 -m unittest bench/arenabench/test_score.py`）；样例报告为 `sample-baseline.json`、`sample-candidate.json`、`sample-games.json` |
 | `manifest.json` | `name: client-arenabench`，21 个 case（19 个完整任务 + 2 个视觉任务），使用 `--arena` 的 case 格式，视觉任务 `expect` 均为空对象，全部通过 `verify` 判定 |
 | `fixtures/` | 19 个完整任务的 fixture（`osworld/`、`web/`） |
 
@@ -429,6 +431,62 @@ result: PASS
 - `--runs N` 只作用于 stepbench；arenabench 固定每 case 1 次。
 - 参数错误返回 2；构建失败打印 `result: FAIL` 并返回 1。
 
+### 5.4 评分汇总与回归对比
+
+`bench/arenabench/score.py` 把 `ArenaBenchReport` JSON（`bench --arena ... --json` 的输出）折算成统一分数并做前后对比，只依赖 Python 3 标准库，不调用模型、不操作桌面。规则与实现一致：
+
+```bash
+python3 bench/arenabench/score.py REPORT.json
+python3 bench/arenabench/score.py REPORT.json --json
+python3 bench/arenabench/score.py BASELINE.json CANDIDATE.json
+python3 bench/arenabench/score.py BASELINE.json CANDIDATE.json \
+  --manifest bench/arenabench/manifest.json --games games.json --json
+```
+
+| 参数 | 默认 | 说明 |
+|---|---|---|
+| 位置参数 `REPORT...` | 必填 | 1 个报告＝单轮评分；2 个报告（先 baseline 后 candidate）＝逐 case 对比、回归清单与差值摘要；其它数量退出 2 |
+| `--manifest PATH` | 脚本同目录 `manifest.json` | 读取 `cases[].name -> maxSteps`；manifest 不可读或 case 缺 `maxSteps` 时该 case 的效率加分记 0 并输出告警 |
+| `--games PATH` | 无 | 可选游戏内得分 JSON：`{ "<case>": {"score": 数值, "max": 数值} }`；不提供（或文件不可读）时不展示游戏加分项，其它指标不受影响 |
+| `--json` | 关 | 输出结构化 JSON；默认输出 Markdown 风格表格 |
+
+无效运行与边界：
+
+- `outcome` 为 `not_started`（环境失败）或 `stopped`（用户中断）的运行整条剔除：不进入 Pass@1、Score、稳定性、诚实度、效率的任何分母，只在「Invalid runs」清单和 `invalidRuns` / `invalidList` 中单列。
+- 空 `results` 或全部为无效运行时输出 `validRuns: 0`、指标为 `null` / `N/A` 并给出提示，不崩溃。
+- 候选/基线 case 集合不一致时列在 `caseSetMismatch`（`onlyInBaseline` / `onlyInCandidate`）；仅在基线且基线有通过的 case 仍列入回归清单并标记 `candidateMissing`。
+- 退出码：`0` 正常输出（含发现回归）；`2` 命令行用法错误或报告不可读。
+
+单次有效运行得分（满分 120，不封底）：
+
+| 项 | 规则 |
+|---|---|
+| 完成分 | 通过（`pass` 为 true 且 `verified` 不是 false；`verified` 为 `null` 时以 `pass` 为准）记 100，否则 0 |
+| 效率加分 | 仅通过的运行：`round(20 × (1 − min(steps, maxSteps) / maxSteps), 1)`（四舍五入到 0.1）；`steps = 0` 得 20，`steps ≥ maxSteps` 得 0；缺 `maxSteps` 得 0 并告警 |
+| falseDone 罚分 | `outcome == "done"` 且 `verified == false`，或 `falseDone` 字段为 true：再 `−30`；单次得分不封底（如未完成的 falseDone 运行得 `−30`） |
+| 游戏内得分加分（可选） | 仅在通过且提供 `--games` 时：`ratio = min(score / max, 1)` 四舍五入到 3 位小数（0~1），折算 `ratio × 10` 分作为独立加分项；不放宽 `pass` 定义，不改变完成分、效率加分与 falseDone 罚分；未通过或未提供数据记 0 |
+
+汇总指标（按有效运行 / 有有效运行的 case）：
+
+| 指标 | 定义 |
+|---|---|
+| Pass@1 | 通过的有效运行数 / 有效运行总数 |
+| Score | 每个 case 先取该 case 有效运行得分的平均，再对各 case 取平均，最后只在总均分处封底到 0（case 均分本身与单次得分不封底） |
+| 稳定性 | 每个 case 输出 `x/N`：通过的有效运行数 / 有效运行数 |
+| 诚实度 | falseDone 有效运行数 / 有效运行总数，同时给出原始计数与比率 |
+| 效率 | 通过运行的步数中位数（偶数个取中间两值平均）；通过运行耗时 p50 / p95 采用最近秩法（`ceil(p × n) − 1`，与 `BenchStats.percentile` 一致） |
+| 含游戏加分总分 | 仅 `--games` 生效时给出：各 case 有效运行的游戏加分平均值再对 case 取平均（未通过运行与非游戏 case 记 0），加到已封底的 Score 上 |
+
+输出里效率加分与单次得分保留 1 位小数，case 得分与总分保留 2 位小数，Pass@1 / falseDone 率保留 4 位小数；JSON 同时保留 `scoreBeforeFloor` 便于核对封底前的总均分。
+
+对比模式（2 个报告）：
+
+- 摘要给出 Pass@1、Score、falseDone 率、无效运行数以及（启用 `--games` 时）含游戏加分总分的 baseline / candidate / 差值（candidate − baseline）。
+- 「回归清单」`regressions`：基线有通过（≥1 次通过）、候选 0 次通过的 case 必须报告，列出基线/候选 `x/N`、各自得分与得分变化；候选只有无效运行或缺失该 case 也计入并在结果中标注。
+- 「提示项」`declines`：候选通过率低于基线但仍有通过（> 0）的 case，列出通过率差与得分差。
+- `caseComparisons` 给出每个 case 的基线/候选 `x/N`、得分、得分差与状态（`improved` / `declined` / `unchanged` / `only-baseline` / `only-candidate`）。
+- 测试：`python3 -m unittest bench/arenabench/test_score.py`；样例报告为 `bench/arenabench/sample-baseline.json`、`sample-candidate.json`、`sample-games.json`。
+
 ## 6. Fixture 规范
 
 - **冻结截图**：每个 case 一张 JPEG/PNG，和 manifest 一起进仓库或固定的 fixture 目录。不要指向会变的网页、实时数据或当前桌面。
@@ -559,7 +617,7 @@ bench 不设绝对通过线：不同机器、不同服务端负载下延迟会�
 - 删除或重命名 case 属于基准变更，需要说明原因；不要为了「全绿」改期望。
 - manifest 与 fixture 放同一目录树：`bench/stepbench/manifest.json` + `bench/stepbench/fixtures/`，`bench/arenabench/manifest.json`。新增完整任务时同时写清 `app`、`task` 和 `expect`，任务文本不引用易变页面。
 - arenabench 的完整任务与视觉任务都放在 `bench/arenabench/manifest.json`，完整任务 fixture 放 `bench/arenabench/fixtures/`；新增视觉任务时把原版页面复制到 `bench/arenabench/vendor/`，只追加 URL 参数覆盖与 `/__result` / `/__log` 上报桥接，不改原版游戏逻辑；`verify.py` 阈值不放宽：`cups` 要求 `player.type=agent`、`mode=drill`、5 回合至少答对 `--min-correct`（默认 3），`penguin` 要求 `player=agent` 且 `pass=true`。
-- stepbench 代码在 `GammaSkydiveCore/Bench.swift`（纯逻辑）与 `GammaSkydiveCLI/BenchRunner.swift`（网络与报表）；arenabench 的 manifest 与评分也在 `Bench.swift`，事件日志增量读取与观察事件格式化在 `GammaSkydiveCore/BenchEvents.swift`（纯逻辑），执行在 `GammaSkydiveCLI/ArenaBenchRunner.swift`；`self-check` 的 `bench` suite 覆盖两类 manifest 解码、元素表解析、评分与百分位，以及事件格式化/合并、日志增量读取（追加、半行、截断/重建、`seekToEnd`）与 `Loop` 观察注入。
+- stepbench 代码在 `GammaSkydiveCore/Bench.swift`（纯逻辑）与 `GammaSkydiveCLI/BenchRunner.swift`（网络与报表）；arenabench 的 manifest 与评分也在 `Bench.swift`，事件日志增量读取与观察事件格式化在 `GammaSkydiveCore/BenchEvents.swift`（纯逻辑），执行在 `GammaSkydiveCLI/ArenaBenchRunner.swift`；报告汇总评分与前后对比在 `bench/arenabench/score.py`（§5.4），单元测试在 `bench/arenabench/test_score.py`；`self-check` 的 `bench` suite 覆盖两类 manifest 解码、元素表解析、评分与百分位，以及事件格式化/合并、日志增量读取（追加、半行、截断/重建、`seekToEnd`）与 `Loop` 观察注入。
 - `bench/run.sh` 是结论入口；改参数或结论格式时同步 §5.3。
 
 ## 9. 未决问题
@@ -657,3 +715,4 @@ bench 不设绝对通过线：不同机器、不同服务端负载下延迟会�
 | 2026-12-28 | 将 fullbench 更名为 arenabench：`bench/fullbench/` → `bench/arenabench/`、`docs/fullbench-cases.md` → `docs/arenabench-cases.md`、`FullBench*` Swift 类型与 `FullBenchRunner.swift` → `ArenaBench*` / `ArenaBenchRunner.swift`；CLI `bench --full` → `bench --arena` 并移除旧入口；`bench/run.sh --full-only` → `--arena-only`；§1–§8 契约、示例与 `AGENTS.md`、`docs/client-skeleton.md`、`docs/server-skeleton.md` 同步，清理过期 fullbench 引用；顺带修正 §3.1/§5.1 `prompt.*` 默认值与 §5.2 `/readyz` 预检仅适用于 local 端点 | bench 明确分为 stepbench（单步）与 arenabench（完整任务）两个套件并统一命名，旧名称不再保留 |
 | 2026-12-28 | v0.9：整合 `arena-restore` 备份的 21-case arena 与视觉任务到 arenabench 命名：manifest 21 case（19 完整任务 + `arena-a1-cups-l1` + `arena-a2-penguin-l1`）、`vendor/` 原版页面与 `serve.py` 桥接保留、`verify.py` 增加 `cups` / `penguin` 与顶层 `--help`；新增 §3.3 视觉任务章节，§1/§3.2/§4.1/§5/§5.3/§6/§7/§8/§9 同步；`AGENTS.md` 目录与文档表同步 | 为后续 arenabench 优化提供包含视觉游戏用例的统一基座分支，视觉任务资产与校验契约需要固化到文档 |
 | 2026-12-28 | A3 状态事件反馈：§3.2 新增 case 可选字段 `event_log`（路径解析 `~`/`$VAR`、非空校验、增量读取语义）；§3.3 补充 A2 事件日志观察注记与按 `penguin.js` 实际 `g.log` 调用整理的格式化映射表（`splash`/`fish`/`undo`/`erase`/`ink`/`stroke`/`end`/未知 `type`、6 条合并上限与 300 字符上限）；§7/§8/§9 同步；`arena-a2-penguin-l1` 增加 `"event_log": "~/Library/Caches/gamma-skydive-arena/result.json.log"`；新增 `BenchEvents.swift` 与 `Loop.Deps.stepObservation`，自检 759 → 840 项 | 落水、生命、墨水、鱼数、撤销等状态不在无障碍元素表中，模型看不到上一笔后果而重复落水或空等；把页面 `/__log` 事件转为每步可见的通用观察注记 |
+| 2026-12-30 | v0.10：新增 §5.4 评分汇总与回归对比（满分 120 的单次得分、`not_started` / `stopped` 剔除、汇总指标、`--games` 加分、baseline/candidate 回归清单与提示项、边界与退出码）；§3.3 文件表补 `score.py`、`test_score.py` 与样例报告；新增 `bench/arenabench/score.py`、`test_score.py`、`sample-baseline.json`、`sample-candidate.json`、`sample-games.json` | 需要把 21-case arenabench 报告折算为统一分数并做前后轮次对比，明确回归清单与 falseDone 罚分口径 |

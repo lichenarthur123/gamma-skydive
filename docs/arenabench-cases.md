@@ -1,13 +1,13 @@
 # Arenabench 用例分类
 
-- 状态：v0.3
-- 最后更新：2026-12-28
+- 状态：v0.4
+- 最后更新：2026-12-30
 - 范围：`bench/arenabench/manifest.json` 中 21 个用例（19 个完整任务 + 2 个 Skydive-Arena 视觉任务）的来源、OSWorld 域映射、能力分类、覆盖矩阵与新增用例规范
 - 权威性：本文档是**arenabench 用例分类与来源映射**的权威来源；manifest 字段、判定规则与运行方式见 `docs/bench.md` §3.2、§3.3、§4.1、§5.2 与 §6。
 
 ## 1. 分类口径
 
-arenabench 以公开 computer-use 基准的原题与 Skydive-Arena 原版视觉任务为来源，再按本机 macOS 可用应用做最小适配。完整任务（19 个）沿用公开基准分类维度；视觉任务（2 个）单独记录来源集合为 `Skydive-Arena`、能力分类为实时视觉/画布绘制，不参与 OSWorld 域矩阵。分类同时记录四个维度：
+arenabench 以公开 computer-use 基准的原题与 Skydive-Arena 原版视觉任务为来源，再按本机 macOS 可用应用做最小适配。完整任务（19 个）沿用公开基准分类维度；视觉任务（2 个）单独记录来源集合为 `Skydive-Arena`、能力分类为实时视觉/画布绘制，不参与 OSWorld 域矩阵。整轮报告的评分、前后对比与回归清单由 `bench/arenabench/score.py` 输出，口径见 `docs/bench.md` §5.4。分类同时记录四个维度：
 
 | 维度 | 取值 | 说明 |
 |---|---|---|
@@ -129,3 +129,4 @@ OSWorld `test_all`（368 题）的官方域分布：
 | 2026-12-23 | 接入 Skydive-Arena 视觉套件：只取不带语音的 A1 `cups`（三仙归洞）与 A2 `penguin`（画路救企鹅），B1–E3 语音任务与 E4 `robot` 未纳入；新增 `cups` / `penguin` 判定与失败结算输出 `fail` 的提示词规则 | Skydive-Arena 的 A 类视觉任务可在本机 Chrome 与本地 `serve.py` 上运行，需要纳入整任务基准考察实时视觉与画布绘制能力 |
 | 2026-12-28 | v0.3：21-case arena（含 2 个视觉任务）整合进 `bench/arenabench/` 命名体系；本文件范围扩为 21 个 case，新增 Skydive-Arena 来源、实时视觉/画布绘制能力分类、A1/A2 分类总表两行、视觉任务 fixture 与环境复位规范，视觉任务说明指向 `docs/bench.md` §3.3 | 完整任务与视觉任务统一到 arenabench 基座分支，分类台账需覆盖全部 21 个 case |
 | 2026-12-28 | §3/§5：`arena-a2-penguin-l1` 配置 `event_log` 把 `POST /__log` 事件转为每步观察注记（`arena-a1-cups-l1` 无 `/__log` 不配置）；新增视觉任务若页面有 `/__log` 上报需同步配置 `event_log` | A2 游戏状态不在无障碍元素表中，需要把页面事件反馈给模型；字段映射与注入契约见 `docs/bench.md` §3.3 |
+| 2026-12-30 | §1 增加引用：整轮报告评分、对比与回归清单由 `bench/arenabench/score.py` 输出，规则见 `docs/bench.md` §5.4 | 评分汇总脚本落地后需要从用例分类文档指向统一的评分口径 |
