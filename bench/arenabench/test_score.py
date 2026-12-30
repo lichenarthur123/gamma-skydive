@@ -323,13 +323,27 @@ class ScoringRulesTests(unittest.TestCase):
         self.assertEqual(analysis["cases"][0]["score"], 100.0)
         self.assertIn("missing maxSteps", " ".join(analysis["warnings"]))
 
-    def test_games_file_missing_or_invalid_omits_bonus(self):
-        games, warnings = score.load_games("/no/such/games.json")
-        self.assertIsNone(games)
-        self.assertIn("game bonus omitted", warnings[0])
+    def test_games_file_missing_or_unreadable_raises(self):
+        with self.assertRaises(FileNotFoundError):
+            score.load_games("/no/such/games.json")
         games, warnings = score.load_games(None)
         self.assertIsNone(games)
         self.assertEqual(warnings, [])
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = Path(tmp) / "games.json"
+            bad.write_text("not json", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                score.load_games(str(bad))
+            array = Path(tmp) / "array.json"
+            array.write_text("[]", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                score.load_games(str(array))
+            valid = Path(tmp) / "valid.json"
+            valid.write_text(json.dumps({"g": {"score": "bad", "max": 5}}),
+                             encoding="utf-8")
+            games, warnings = score.load_games(str(valid))
+            self.assertEqual(games, {})
+            self.assertEqual(len(warnings), 1)
 
 
 class ComparisonTests(unittest.TestCase):
@@ -527,6 +541,28 @@ class CLITests(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
         proc = self.run_cli("/no/such/report.json")
         self.assertEqual(proc.returncode, 2)
+
+    def test_games_missing_or_unreadable_exits_2(self):
+        proc = self.run_cli(
+            str(HERE / "sample-baseline.json"),
+            "--games",
+            "/no/such/games.json",
+        )
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("cannot read games file", proc.stderr)
+        self.assertEqual(proc.stdout, "")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = Path(tmp) / "bad-games.json"
+            bad.write_text("{not json", encoding="utf-8")
+            proc = self.run_cli(
+                str(HERE / "sample-baseline.json"),
+                str(HERE / "sample-candidate.json"),
+                "--games",
+                str(bad),
+            )
+            self.assertEqual(proc.returncode, 2)
+            self.assertIn("cannot read games file", proc.stderr)
 
 
 if __name__ == "__main__":

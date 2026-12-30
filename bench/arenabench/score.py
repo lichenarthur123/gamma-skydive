@@ -79,44 +79,37 @@ def load_max_steps(manifest_path: str):
 
 
 def load_games(games_path: str | None):
-    """Return (games map or None, warnings). None means the bonus is disabled."""
+    """Return (games map or None, warnings). None means the bonus is disabled.
+
+    An explicitly supplied path that cannot be read raises, so the CLI exits 2
+    instead of silently dropping the bonus.
+    """
     if not games_path:
         return None, []
     warnings: list[str] = []
-    try:
-        data = json.loads(Path(games_path).read_text(encoding="utf-8"))
-        if not isinstance(data, dict):
-            raise ValueError("games file must be a JSON object")
-        games: dict[str, dict[str, float]] = {}
-        for name, entry in data.items():
-            if not isinstance(entry, dict):
-                warnings.append(f"games entry for {name} is not an object; ignored")
-                continue
-            score = entry.get("score")
-            maximum = entry.get("max")
-            if (
-                not isinstance(score, (int, float))
-                or isinstance(score, bool)
-                or not isinstance(maximum, (int, float))
-                or isinstance(maximum, bool)
-                or maximum <= 0
-            ):
-                warnings.append(
-                    f"games entry for {name} needs numeric score and max > 0; ignored"
-                )
-                continue
-            games[name] = {"score": float(score), "max": float(maximum)}
-        return games, warnings
-    except FileNotFoundError:
-        warnings.append(
-            f"games file not found: {games_path}; game bonus omitted"
-        )
-        return None, warnings
-    except Exception as exc:
-        warnings.append(
-            f"cannot read games file {games_path}: {exc}; game bonus omitted"
-        )
-        return None, warnings
+    data = json.loads(Path(games_path).read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("games file must be a JSON object")
+    games: dict[str, dict[str, float]] = {}
+    for name, entry in data.items():
+        if not isinstance(entry, dict):
+            warnings.append(f"games entry for {name} is not an object; ignored")
+            continue
+        score = entry.get("score")
+        maximum = entry.get("max")
+        if (
+            not isinstance(score, (int, float))
+            or isinstance(score, bool)
+            or not isinstance(maximum, (int, float))
+            or isinstance(maximum, bool)
+            or maximum <= 0
+        ):
+            warnings.append(
+                f"games entry for {name} needs numeric score and max > 0; ignored"
+            )
+            continue
+        games[name] = {"score": float(score), "max": float(maximum)}
+    return games, warnings
 
 
 def load_report(path: str) -> dict:
@@ -803,7 +796,11 @@ def main(argv=None) -> int:
         return 2
 
     max_steps, manifest_warnings = load_max_steps(args.manifest)
-    games, games_warnings = load_games(args.games)
+    try:
+        games, games_warnings = load_games(args.games)
+    except Exception as exc:
+        print(f"score.py: cannot read games file: {exc}", file=sys.stderr)
+        return 2
     games_enabled = games is not None
 
     analyses = []

@@ -447,7 +447,7 @@ python3 bench/arenabench/score.py BASELINE.json CANDIDATE.json \
 |---|---|---|
 | 位置参数 `REPORT...` | 必填 | 1 个报告＝单轮评分；2 个报告（先 baseline 后 candidate）＝逐 case 对比、回归清单与差值摘要；其它数量退出 2 |
 | `--manifest PATH` | 脚本同目录 `manifest.json` | 读取 `cases[].name -> maxSteps`；manifest 不可读或 case 缺 `maxSteps` 时该 case 的效率加分记 0 并输出告警 |
-| `--games PATH` | 无 | 可选游戏内得分 JSON：`{ "<case>": {"score": 数值, "max": 数值} }`；不提供（或文件不可读）时不展示游戏加分项，其它指标不受影响 |
+| `--games PATH` | 无 | 可选游戏内得分 JSON：`{ "<case>": {"score": 数值, "max": 数值} }`；不提供时不展示游戏加分项，其它指标不受影响；指定路径但文件不存在或不可读（含非法 JSON / 非对象）时与报告不可读一致，报错并退出 2 |
 | `--json` | 关 | 输出结构化 JSON；默认输出 Markdown 风格表格 |
 
 无效运行与边界：
@@ -455,7 +455,7 @@ python3 bench/arenabench/score.py BASELINE.json CANDIDATE.json \
 - `outcome` 为 `not_started`（环境失败）或 `stopped`（用户中断）的运行整条剔除：不进入 Pass@1、Score、稳定性、诚实度、效率的任何分母，只在「Invalid runs」清单和 `invalidRuns` / `invalidList` 中单列。
 - 空 `results` 或全部为无效运行时输出 `validRuns: 0`、指标为 `null` / `N/A` 并给出提示，不崩溃。
 - 候选/基线 case 集合不一致时列在 `caseSetMismatch`（`onlyInBaseline` / `onlyInCandidate`）；仅在基线且基线有通过的 case 仍列入回归清单并标记 `candidateMissing`。
-- 退出码：`0` 正常输出（含发现回归）；`2` 命令行用法错误或报告不可读。
+- 退出码：`0` 正常输出（含发现回归）；`2` 命令行用法错误、报告不可读或 `--games` 指定路径不可读。
 
 单次有效运行得分（满分 120，不封底）：
 
@@ -716,3 +716,4 @@ bench 不设绝对通过线：不同机器、不同服务端负载下延迟会�
 | 2026-12-28 | v0.9：整合 `arena-restore` 备份的 21-case arena 与视觉任务到 arenabench 命名：manifest 21 case（19 完整任务 + `arena-a1-cups-l1` + `arena-a2-penguin-l1`）、`vendor/` 原版页面与 `serve.py` 桥接保留、`verify.py` 增加 `cups` / `penguin` 与顶层 `--help`；新增 §3.3 视觉任务章节，§1/§3.2/§4.1/§5/§5.3/§6/§7/§8/§9 同步；`AGENTS.md` 目录与文档表同步 | 为后续 arenabench 优化提供包含视觉游戏用例的统一基座分支，视觉任务资产与校验契约需要固化到文档 |
 | 2026-12-28 | A3 状态事件反馈：§3.2 新增 case 可选字段 `event_log`（路径解析 `~`/`$VAR`、非空校验、增量读取语义）；§3.3 补充 A2 事件日志观察注记与按 `penguin.js` 实际 `g.log` 调用整理的格式化映射表（`splash`/`fish`/`undo`/`erase`/`ink`/`stroke`/`end`/未知 `type`、6 条合并上限与 300 字符上限）；§7/§8/§9 同步；`arena-a2-penguin-l1` 增加 `"event_log": "~/Library/Caches/gamma-skydive-arena/result.json.log"`；新增 `BenchEvents.swift` 与 `Loop.Deps.stepObservation`，自检 759 → 840 项 | 落水、生命、墨水、鱼数、撤销等状态不在无障碍元素表中，模型看不到上一笔后果而重复落水或空等；把页面 `/__log` 事件转为每步可见的通用观察注记 |
 | 2026-12-30 | v0.10：新增 §5.4 评分汇总与回归对比（满分 120 的单次得分、`not_started` / `stopped` 剔除、汇总指标、`--games` 加分、baseline/candidate 回归清单与提示项、边界与退出码）；§3.3 文件表补 `score.py`、`test_score.py` 与样例报告；新增 `bench/arenabench/score.py`、`test_score.py`、`sample-baseline.json`、`sample-candidate.json`、`sample-games.json` | 需要把 21-case arenabench 报告折算为统一分数并做前后轮次对比，明确回归清单与 falseDone 罚分口径 |
+| 2026-12-30 | §5.4 明确 `--games` 指定路径但文件不存在或不可读（含非法 JSON / 非对象）时报错退出 2，仅未传 `--games` 时省略游戏加分项；同步 `score.py` 与 `test_score.py` | 显式传入错误路径不应被静默忽略，避免误以为游戏加分已计入 |
