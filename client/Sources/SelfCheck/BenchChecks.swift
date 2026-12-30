@@ -339,7 +339,7 @@ func benchChecks() {
     let manifestPath = repoRoot.appendingPathComponent("bench/arenabench/manifest.json").path
     if let manifest = try? ArenaBenchManifest.load(path: manifestPath) {
         check.expectEqual(manifest.name, "client-arenabench", "arenabench manifest name")
-        check.expectEqual(manifest.cases.count, 21, "arenabench manifest case count")
+        check.expectEqual(manifest.cases.count, 37, "arenabench manifest case count")
         let penguin = manifest.cases.first { $0.name == "arena-a2-penguin-l1" }
         let cups = manifest.cases.first { $0.name == "arena-a1-cups-l1" }
         check.expectEqual(penguin?.eventLog,

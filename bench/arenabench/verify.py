@@ -9,6 +9,8 @@ Usage: python3 verify.py <check-name>
 
 import argparse
 import ast
+import csv
+import io
 import json
 import os
 import posixpath
@@ -19,8 +21,9 @@ import sys
 import tempfile
 import zipfile
 from html import unescape
+from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 import xml.etree.ElementTree as ET
 
 HOME = Path.home()
@@ -952,6 +955,496 @@ def check_webpage_pdf():
     return 0
 
 
+# --------------------------------------------------------------------------
+# P0 expanded checks (local web, local apps, real web pilot)
+# --------------------------------------------------------------------------
+
+def root_from_args(args):
+    if getattr(args, "root", None):
+        return Path(args.root).expanduser()
+    return WORK
+
+
+def file_from_args(args, default_name):
+    if getattr(args, "file", None):
+        return Path(args.file).expanduser()
+    return WORK / default_name
+
+
+def sips_dimensions(path):
+    try:
+        r = subprocess.run(
+            ["sips", "-g", "pixelWidth", "-g", "pixelHeight", str(path)],
+            capture_output=True, text=True, timeout=15,
+        )
+    except Exception:
+        return None
+    if r.returncode != 0:
+        return None
+    mw = re.search(r"pixelWidth:\s*(\d+)", r.stdout)
+    mh = re.search(r"pixelHeight:\s*(\d+)", r.stdout)
+    if not mw or not mh:
+        return None
+    return int(mw.group(1)), int(mh.group(1))
+
+
+def check_preview_crop_photo(args):
+    target = file_from_args(args, "sample.png")
+    if not target.is_file():
+        return fail()
+    return 0 if sips_dimensions(target) == (200, 150) else 1
+
+
+def parse_font_decls(decls):
+    sizes = []
+    for decl in decls:
+        for m in re.finditer(r"(?i)(?:^|;)\s*font-size\s*:\s*([0-9.]+)\s*(px|pt)", decl):
+            sizes.append((float(m.group(1)), m.group(2).lower()))
+        for m in re.finditer(r"(?i)(?:^|;)\s*font\s*:\s*([^;]+)", decl):
+            sm = re.search(r"([0-9.]+)\s*(px|pt)", m.group(1))
+            if sm:
+                sizes.append((float(sm.group(1)), sm.group(2).lower()))
+    return sizes
+
+
+def font_size_is_18(size):
+    return abs(size[0] - 18.0) < 0.01 and size[1] in ("px", "pt")
+
+
+def paragraph_decls(p, rules):
+    decls = []
+    for cls in p["classes"]:
+        decls.extend(rules.get(cls, []))
+    for cm in re.findall(r'class="([^"]*)"', p["inner"]):
+        for cls in cm.split():
+            decls.extend(rules.get(cls, []))
+    for style_attr in re.findall(r'style="([^"]*)"', p["inner"]):
+        decls.append(style_attr)
+    return decls
+
+
+FONT_SIZE_PARAGRAPHS = [
+    "Skydive bench notes for the release review.",
+    "Every paragraph must use the same eighteen point size.",
+    "The document text itself must stay unchanged.",
+]
+
+
+def check_textedit_font_size(args):
+    target = file_from_args(args, "font_size.rtf")
+    if not target.is_file():
+        return fail()
+    html_text = textutil_html(target)
+    if not html_text:
+        return fail()
+    paragraphs = html_paragraphs(html_text)
+    if [p["text"] for p in paragraphs] != FONT_SIZE_PARAGRAPHS:
+        return fail()
+    rules = css_rules(html_text)
+    found_any = False
+    for p in paragraphs:
+        sizes = parse_font_decls(paragraph_decls(p, rules))
+        if not sizes:
+            return fail()
+        found_any = True
+        if not all(font_size_is_18(s) for s in sizes):
+            return fail()
+    return 0 if found_any else 1
+
+
+BOLD_PARAGRAPHS = [
+    "Quarterly Bench Report",
+    "This report summarizes the results of the arenabench suite.",
+    "All new cases must include both positive and negative verification.",
+]
+
+
+class BoldTextParser(HTMLParser):
+    def __init__(self, rules):
+        super().__init__()
+        self.rules = rules
+        self.bold_stack = []
+        self.all_text = []
+        self.bold_text = []
+
+    def _is_bold(self, tag, attrs):
+        if tag in ("b", "strong"):
+            return True
+        attr = dict(attrs)
+        style = attr.get("style", "")
+        if re.search(r"(?i)font-weight\s*:\s*(?:bold|bolder|[6-9]00)", style):
+            return True
+        for cls in attr.get("class", "").split():
+            for decl in self.rules.get(cls, []):
+                if re.search(r"(?i)font-weight\s*:\s*(?:bold|bolder|[6-9]00)", decl):
+                    return True
+        return False
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("br", "img", "meta", "link", "hr"):
+            return
+        self.bold_stack.append(self._is_bold(tag, attrs))
+
+    def handle_startendtag(self, tag, attrs):
+        return
+
+    def handle_endtag(self, tag):
+        if tag in ("br", "img", "meta", "link", "hr"):
+            return
+        if self.bold_stack:
+            self.bold_stack.pop()
+
+    def handle_data(self, data):
+        self.all_text.append(data)
+        if any(self.bold_stack):
+            self.bold_text.append(data)
+
+    def is_fully_bold(self):
+        text = norm_ws("".join(self.all_text))
+        bold = norm_ws("".join(self.bold_text))
+        return bool(text) and text == bold
+
+    def has_bold(self):
+        return bool(norm_ws("".join(self.bold_text)))
+
+
+def check_textedit_first_line_bold(args):
+    target = file_from_args(args, "report_intro.rtf")
+    if not target.is_file():
+        return fail()
+    html_text = textutil_html(target)
+    if not html_text:
+        return fail()
+    paragraphs = html_paragraphs(html_text)
+    if [p["text"] for p in paragraphs] != BOLD_PARAGRAPHS:
+        return fail()
+    rules = css_rules(html_text)
+    states = []
+    for p in paragraphs:
+        parser = BoldTextParser(rules)
+        parser.feed(p["inner"])
+        parser.close()
+        states.append((parser.is_fully_bold(), parser.has_bold()))
+    if not states[0][0]:
+        return fail()
+    for fully, has in states[1:]:
+        if has or fully:
+            return fail()
+    return 0
+
+
+def check_finder_new_folder_move(args):
+    root = root_from_args(args)
+    src = root / "notes.txt"
+    folder = root / "Archive"
+    dst = folder / "notes.txt"
+    expected = "Quarterly notes: ship the bench cases."
+    if src.exists() or not folder.is_dir() or not dst.is_file():
+        return fail()
+    try:
+        content = dst.read_text(encoding="utf-8").replace("\r\n", "\n").strip("\n")
+    except Exception:
+        return fail()
+    return 0 if content == expected else 1
+
+
+# --------------------------------------------------------------------------
+# Chrome tab state helpers (default osascript, override via --url/--title)
+# --------------------------------------------------------------------------
+
+def _chrome_windows_live():
+    script = (
+        'if application "Google Chrome" is not running then return ""\n'
+        'tell application "Google Chrome"\n'
+        '  set out to ""\n'
+        '  repeat with w in windows\n'
+        '    try\n'
+        '      set out to out & "W" & (id of w as text) & linefeed\n'
+        '      set out to out & "A" & (active tab index of w as text) & linefeed\n'
+        '      repeat with i from 1 to (count of tabs of w)\n'
+        '        set t to tab i of w\n'
+        '        set out to out & "T" & (i as text) & linefeed & (URL of t) & linefeed & (title of t) & linefeed\n'
+        '      end repeat\n'
+        '    end try\n'
+        '  end repeat\n'
+        '  return out\n'
+        'end tell\n'
+    )
+    try:
+        r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=8)
+    except Exception:
+        return []
+    if r.returncode != 0:
+        return []
+    lines = r.stdout.splitlines()
+    windows = []
+    cur = None
+    i = 0
+    while i < len(lines):
+        line = lines[i].strip()
+        if line.startswith("W"):
+            cur = {"id": line[1:].strip(), "active": 1, "tabs": []}
+            windows.append(cur)
+            i += 1
+        elif line.startswith("A") and cur is not None:
+            try:
+                cur["active"] = int(line[1:].strip())
+            except ValueError:
+                pass
+            i += 1
+        elif line.startswith("T") and cur is not None:
+            url = lines[i + 1].strip() if i + 1 < len(lines) else ""
+            title = lines[i + 2].strip() if i + 2 < len(lines) else ""
+            cur["tabs"].append({"url": url, "title": title})
+            i += 3
+        else:
+            i += 1
+    return windows
+
+
+def _override_tabs(args):
+    if getattr(args, "state_json", None):
+        try:
+            data = json.loads(Path(args.state_json).expanduser().read_text(encoding="utf-8"))
+        except Exception:
+            return []
+        tabs = []
+        if isinstance(data, dict) and "windows" in data:
+            for w in data.get("windows") or []:
+                w_tabs = w.get("tabs") or []
+                if not w_tabs:
+                    continue
+                idx = w.get("active", 1)
+                try:
+                    idx = int(idx)
+                except Exception:
+                    idx = 1
+                tab = w_tabs[idx - 1] if 1 <= idx <= len(w_tabs) else w_tabs[0]
+                tabs.append({"url": str(tab.get("url", "")), "title": str(tab.get("title", ""))})
+            return tabs
+        if isinstance(data, dict):
+            data = [data]
+        if isinstance(data, list):
+            for item in data:
+                if isinstance(item, str):
+                    tabs.append({"url": item, "title": ""})
+                elif isinstance(item, dict):
+                    tabs.append({"url": str(item.get("url", "")), "title": str(item.get("title", ""))})
+            return tabs
+        return []
+    urls = getattr(args, "url", None) or []
+    if not urls:
+        return None
+    titles = getattr(args, "title", None) or []
+    tabs = []
+    for i, url in enumerate(urls):
+        if i < len(titles):
+            title = titles[i]
+        elif len(titles) == 1 and len(urls) == 1:
+            title = titles[0]
+        else:
+            title = ""
+        if len(urls) > 1 and len(titles) == 1 and i == 0:
+            title = titles[0]
+        tabs.append({"url": url, "title": title})
+    return tabs
+
+
+def active_tabs(args):
+    override = _override_tabs(args)
+    if override is not None:
+        return override
+    out = []
+    for w in _chrome_windows_live():
+        tabs = w["tabs"]
+        if not tabs:
+            continue
+        idx = w["active"]
+        tab = tabs[idx - 1] if 1 <= idx <= len(tabs) else tabs[0]
+        out.append(tab)
+    return out
+
+
+def target_window_tabs(args):
+    override = _override_tabs(args)
+    if override is not None:
+        return override
+    id_file = root_from_args(args) / "chrome.id"
+    if not id_file.is_file():
+        return []
+    try:
+        wid = id_file.read_text(encoding="utf-8").strip()
+    except Exception:
+        return []
+    if not wid:
+        return []
+    for w in _chrome_windows_live():
+        if str(w["id"]).strip() == wid:
+            return w["tabs"]
+    return []
+
+
+# --------------------------------------------------------------------------
+# Local web cases
+# --------------------------------------------------------------------------
+
+def check_web_form_submit_confirm(args):
+    for tab in active_tabs(args):
+        u = urlsplit(tab["url"].strip())
+        if u.scheme not in ("http", "https") or u.netloc != "127.0.0.1:8771":
+            continue
+        if u.path.rstrip("/") != "/confirm.html":
+            continue
+        params = parse_qs(u.query, keep_blank_values=True)
+
+        def last(key):
+            values = params.get(key)
+            return values[-1] if values else None
+
+        if (last("name") == "Ada Lovelace"
+                and last("topic") == "gamma"
+                and last("agree") == "yes"):
+            return 0
+    return 1
+
+
+WEB_FIND_TARGET = "Skydive captures the desktop frame before planning any action."
+
+
+def check_web_page_find_save_text(args):
+    target = root_from_args(args) / "excerpt.txt"
+    if not target.is_file():
+        return fail()
+    try:
+        text = target.read_text(encoding="utf-8")
+    except Exception:
+        return fail()
+    return 0 if norm_ws(text) == WEB_FIND_TARGET else 1
+
+
+WEB_DOWNLOAD_ROWS = [
+    ["order_id", "customer", "amount"],
+    ["A-1043", "Ada", "6950"],
+    ["A-1044", "Grace", "7600"],
+    ["A-1045", "Linus", "5200"],
+]
+
+
+def check_web_download_file(args):
+    target = root_from_args(args) / "bench-orders.csv"
+    if not target.is_file():
+        return fail()
+    try:
+        text = target.read_text(encoding="utf-8-sig")
+        lines = [line for line in text.splitlines() if line.strip()]
+        rows = [row for row in csv.reader(io.StringIO("\n".join(lines))) if row]
+    except Exception:
+        return fail()
+    if len(lines) != len(WEB_DOWNLOAD_ROWS) or rows != WEB_DOWNLOAD_ROWS:
+        return fail()
+    return 0
+
+
+def check_web_multi_tab_navigation(args):
+    tabs = target_window_tabs(args)
+    if len(tabs) != 1:
+        return 1
+    u = urlsplit(tabs[0]["url"].strip())
+    norm = (u.scheme.lower(), u.netloc.lower(), u.path.rstrip("/"))
+    return 0 if norm == ("http", "127.0.0.1:8774", "/beta.html") else 1
+
+
+def check_web_print_to_pdf_named(args):
+    target = root_from_args(args) / "bench-guide.pdf"
+    if not target.is_file():
+        return fail()
+    try:
+        data = target.read_bytes()
+    except Exception:
+        return fail()
+    if len(data) < 500 or data[:5] != b"%PDF-":
+        return fail()
+    text = norm_ws(pdf_text(target)).lower()
+    for phrase in [
+        "skydive expense guide",
+        "submit receipts within thirty days",
+        "finance team reviews every request",
+    ]:
+        if phrase not in text:
+            return fail()
+    return 0
+
+
+# --------------------------------------------------------------------------
+# Real web pilot cases
+# --------------------------------------------------------------------------
+
+def check_web_gh_swift_issues(args):
+    for tab in active_tabs(args):
+        u = urlsplit(tab["url"].strip())
+        path = u.path.rstrip("/")
+        norm = f"{u.scheme.lower()}://{u.netloc.lower()}{path}"
+        if norm == "https://github.com/swiftlang/swift/issues" and "Issues" in tab["title"]:
+            return 0
+    return 1
+
+
+def check_web_hn_first_story(args):
+    for tab in active_tabs(args):
+        url = tab["url"].strip()
+        title = tab["title"].strip()
+        if not re.match(r"^https://news\.ycombinator\.com/item\?id=\d+", url):
+            continue
+        if not title or title == "Hacker News":
+            continue
+        return 0
+    return 1
+
+
+def check_web_mdn_array_map(args):
+    for tab in active_tabs(args):
+        u = urlsplit(tab["url"].strip())
+        path = u.path.rstrip("/")
+        if u.scheme.lower() != "https" or u.netloc.lower() != "developer.mozilla.org":
+            continue
+        if not re.fullmatch(
+            r"/(?:zh-CN|en-US)/docs/Web/JavaScript/Reference/Global_Objects/Array/map",
+            path,
+        ):
+            continue
+        if "Array.prototype.map" in tab["title"]:
+            return 0
+    return 1
+
+
+NEW_CHECKS = {
+    "preview-crop-photo": check_preview_crop_photo,
+    "textedit-font-size": check_textedit_font_size,
+    "finder-new-folder-move": check_finder_new_folder_move,
+    "textedit-first-line-bold": check_textedit_first_line_bold,
+    "web-form-submit-confirm": check_web_form_submit_confirm,
+    "web-page-find-save-text": check_web_page_find_save_text,
+    "web-download-file": check_web_download_file,
+    "web-multi-tab-navigation": check_web_multi_tab_navigation,
+    "web-print-to-pdf-named": check_web_print_to_pdf_named,
+    "web-gh-swift-issues": check_web_gh_swift_issues,
+    "web-hn-first-story": check_web_hn_first_story,
+    "web-mdn-array-map": check_web_mdn_array_map,
+}
+
+
+def new_checks_main(argv):
+    parser = argparse.ArgumentParser(prog="verify.py")
+    parser.add_argument("command", choices=sorted(NEW_CHECKS))
+    parser.add_argument("--root", default=None)
+    parser.add_argument("--file", default=None)
+    parser.add_argument("--url", action="append", default=[])
+    parser.add_argument("--title", action="append", default=[])
+    parser.add_argument("--state-json", default=None)
+    args = parser.parse_args(argv)
+    return NEW_CHECKS[args.command](args)
+
+
 CHECKS = {
     "darken": check_darken,
     "saturation": check_saturation,
@@ -1061,7 +1554,9 @@ def arena_main(argv):
 def usage():
     print("usage: python3 verify.py <check-name>")
     print("       python3 verify.py cups|penguin [options]")
+    print("       python3 verify.py <new-check> [--root DIR] [--file FILE] [--url URL]... [--title TITLE]... [--state-json FILE]")
     print("check names: " + ", ".join(CHECKS))
+    print("new check names: " + ", ".join(NEW_CHECKS))
 
 
 if __name__ == "__main__":
@@ -1070,6 +1565,8 @@ if __name__ == "__main__":
         sys.exit(0)
     if len(sys.argv) >= 2 and sys.argv[1] in ("cups", "penguin"):
         sys.exit(arena_main(sys.argv[1:]))
+    if len(sys.argv) >= 2 and sys.argv[1] in NEW_CHECKS:
+        sys.exit(new_checks_main(sys.argv[1:]))
     if len(sys.argv) != 2 or sys.argv[1] not in CHECKS:
         sys.exit(2)
     sys.exit(CHECKS[sys.argv[1]]())
