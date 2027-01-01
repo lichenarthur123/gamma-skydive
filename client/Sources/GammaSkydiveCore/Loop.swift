@@ -182,6 +182,7 @@ public final class Loop {
         repeats = RepeatGuardState()
         var lastActionTS: Double = -1
         let navigationHint = "可用键盘路径：cmd+↑ 回上一层文件夹，cmd+shift+g 输入路径前往，cmd+a 全选，cmd+c / cmd+v 复制粘贴。"
+        let strategyHint = "连续多步动作都没有让界面发生变化，继续同一做法不会有效：禁止重复相同的动词或按键组合，不要原样重发也不要只改数字坐标；下一步必须换一种完全不同的做法，可改用元素编号点击、按截图坐标点击、菜单栏菜单、其他快捷键或终端命令。"
         var navigationHinted = false
         var silentSteps = 0
         var sessionActions: [String] = []
@@ -189,6 +190,9 @@ public final class Loop {
         var blockedDones = 0
         var noEffectSteps = 0
         var lastNoEffectSignature = ""
+        var anyNoEffectSteps = 0
+        var anyNoEffectHinted = false
+        var strategyEscapeOffered = false
         var neutralSteps = 0
 
         for step in 0..<deps.config.loop.maxSteps {
@@ -409,6 +413,8 @@ public final class Loop {
             if focusesTextOnly {
                 noEffectSteps = 0
                 lastNoEffectSignature = ""
+                anyNoEffectSteps = 0
+                anyNoEffectHinted = false
             } else if ctx.executedAny, ctx.stepTouchesScreen, ctx.stepActionTS >= 0 {
                 var hasEffect = deps.source.changed(since: ctx.stepActionTS)
                 if ctx.stepScrolls > 0, ctx.stepOtherScreenVerbs == 0, !table.elements.isEmpty {
@@ -423,6 +429,8 @@ public final class Loop {
                 if hasEffect {
                     noEffectSteps = 0
                     lastNoEffectSignature = ""
+                    anyNoEffectSteps = 0
+                    anyNoEffectHinted = false
                 } else if session.history.last?.r == "ok" {
                     // Only a successful action can be judged "no effect"; a failed
                     // one already carries its own reason.
@@ -440,11 +448,17 @@ public final class Loop {
                         lastNoEffectSignature = signature
                         noEffectSteps = 1
                     }
+                    anyNoEffectSteps += 1
                     if noEffectSteps >= deps.config.loop.noProgressLimit {
                         emit("no_progress: same actions had no effect \(noEffectSteps)x")
                         session.set(status: .failed)
                         return TaskResult(outcome: .noProgress, steps: step + 1,
                                           reason: "same actions had no effect \(noEffectSteps) times")
+                    }
+                    if anyNoEffectSteps == deps.config.loop.noProgressLimit * 2, !anyNoEffectHinted {
+                        anyNoEffectHinted = true
+                        prepend(strategyHint, to: session)
+                        emit("hint: switch strategy")
                     }
                 }
             }
@@ -503,6 +517,7 @@ public final class Loop {
                     repeats.sameCount = 1
                     repeats.lastSignature = signature
                     repeats.lastIntents = intents
+                    if repeats.cycleCount == 0 { strategyEscapeOffered = false }
                 }
                 if repeats.sameCount == limit {
                     let hint = "同一组动作已连续 \(repeats.sameCount) 次重复且界面没有进展：禁止原样重发，必须改变做法、改变坐标或先用 press z 撤销后重试；导航可用键盘，cmd+↑ 回上一层，cmd+shift+g 前往文件夹。"
@@ -515,14 +530,23 @@ public final class Loop {
                     emit("hint: alternating actions")
                 }
                 if repeats.sameCount >= limit * 2 {
-                    emit("no_progress: repeated actions")
-                    session.set(status: .failed)
-                    return TaskResult(outcome: .noProgress, steps: step + 1, reason: "repeated actions")
-                }
-                if repeats.cycleCount >= limit * 2 {
-                    emit("no_progress: alternating repeated actions")
-                    session.set(status: .failed)
-                    return TaskResult(outcome: .noProgress, steps: step + 1, reason: "alternating repeated actions")
+                    if strategyEscapeOffered || step + 1 >= deps.config.loop.maxSteps {
+                        emit("no_progress: repeated actions")
+                        session.set(status: .failed)
+                        return TaskResult(outcome: .noProgress, steps: step + 1, reason: "repeated actions")
+                    }
+                    strategyEscapeOffered = true
+                    prepend(strategyHint, to: session)
+                    emit("hint: switch strategy")
+                } else if repeats.cycleCount >= limit * 2 {
+                    if strategyEscapeOffered || step + 1 >= deps.config.loop.maxSteps {
+                        emit("no_progress: alternating repeated actions")
+                        session.set(status: .failed)
+                        return TaskResult(outcome: .noProgress, steps: step + 1, reason: "alternating repeated actions")
+                    }
+                    strategyEscapeOffered = true
+                    prepend(strategyHint, to: session)
+                    emit("hint: switch strategy")
                 }
             }
 
@@ -944,12 +968,41 @@ public final class Loop {
             parts.append(pts.map { "\($0.x),\($0.y)" }.joined(separator: "->"))
         }
         if let keys = action.keys, !keys.isEmpty {
-            parts.append(keys.joined(separator: "+"))
+            parts.append(action.verb == .press
+                         ? canonicalChord(keys).joined(separator: "+")
+                         : keys.joined(separator: "+"))
         }
         if let text = action.text, !text.isEmpty {
             parts.append(String(text.prefix(40)))
         }
         return parts.joined(separator: " ")
+    }
+
+    /// Normalizes a press chord so equivalent spellings (`command` / `cmd`,
+    /// modifier order, `return` / `enter`) share one repeat-guard key.
+    private func canonicalChord(_ keys: [String]) -> [String] {
+        let order = ["cmd": 0, "ctrl": 1, "alt": 2, "shift": 3]
+        var modifiers: [String] = []
+        var rest: [String] = []
+        for raw in keys {
+            var key = raw.lowercased()
+            switch key {
+            case "command": key = "cmd"
+            case "control": key = "ctrl"
+            case "option": key = "alt"
+            case "return": key = "enter"
+            case "escape": key = "esc"
+            case "backspace": key = "delete"
+            default: break
+            }
+            if order[key] != nil {
+                if !modifiers.contains(key) { modifiers.append(key) }
+            } else {
+                rest.append(key)
+            }
+        }
+        modifiers.sort { (order[$0] ?? 0) < (order[$1] ?? 0) }
+        return modifiers + rest
     }
 
     /// Puts a hint in front of the notes so it survives the 800-char cap and
