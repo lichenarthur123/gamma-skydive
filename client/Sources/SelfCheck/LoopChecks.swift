@@ -207,11 +207,7 @@ func doneGuardChecks() {
         ("结算画面显示结果", "结算"),
         ("正确率 1/5", "正确率 1/5"),
         ("准确率 2/3", "准确率 2/3"),
-        ("得分 45/300", "得分 45/300"),
-        ("得分：45/300", "得分：45/300"),
-        ("Score: 45/300", "Score: 45/300"),
         ("accuracy 1/5", "accuracy 1/5"),
-        ("scored 45/300", "scored 45/300"),
     ]
     for (text, expected) in negatives {
         check.expectEqual(DoneGuard.negativeConclusion(in: text), expected,
@@ -249,6 +245,13 @@ func doneGuardChecks() {
         "结算画面显示通关成功",
         "Score: 300/300",
         "accuracy 5/5, victory",
+        "得分 45/300",
+        "得分：45/300",
+        "得分 702/1000",
+        "已到达终点，得分 702/1000",
+        "已过关，得分 702/1000",
+        "Score: 45/300",
+        "scored 45/300",
     ]
     for text in positives {
         check.expectNil(DoneGuard.negativeConclusion(in: text),
@@ -260,13 +263,14 @@ func doneGuardChecks() {
     check.expectNil(DoneGuard.negativeConclusion(in: ""), "done guard empty")
     check.expectNil(DoneGuard.negativeConclusion(in: "   "), "done guard blank")
 
-    for text in ["得分 300/300", "正确率 5/5", "结算画面已显示",
-                 "游戏已结束，本轮全部完成", "Score: 300/300"] {
+    for text in ["正确率 5/5", "结算画面已显示", "游戏已结束，本轮全部完成",
+                 "正确率 1/5"] {
         check.expect(DoneGuard.requiresSuccessEvidence(in: text),
                      "metric done requires evidence: \(text)")
     }
     for text in ["已导出成功，全部完成", "通关成功", "任务完成，得分 300/300",
-                 "已打开游戏", "全部完成"] {
+                 "已打开游戏", "全部完成", "得分 300/300", "得分 702/1000",
+                 "已到达终点，得分 702/1000", "Score: 300/300", "scored 45/300"] {
         check.expect(!DoneGuard.requiresSuccessEvidence(in: text),
                      "metric done evidence not required: \(text)")
     }
@@ -1129,34 +1133,76 @@ func loopChecks() async {
     }
 
     do {
-        let h = makeLoop(actionEvents(["done \"得分 300/300\""])) {
+        let h = makeLoop(actionEvents(["done \"已到达终点，得分 702/1000\""])) {
             $0.loop.verifyBeforeDone = false
             $0.loop.maxSteps = 1
         }
         let result = await h.loop.run(task: "test", session: h.session)
         check.expectEqual(result.outcome, Loop.Outcome.done,
-                          "metric done with ok evidence passes")
-        check.expectEqual(h.transport.verifyCalls, 1,
-                          "metric done verifies even when verify is disabled")
+                          "score done with completion evidence passes")
+        check.expectEqual(h.transport.verifyCalls, 0,
+                          "score done does not force verify when verify is disabled")
+        check.expect(!h.session.history.contains { $0.r == "FAILED: rejected_done" },
+                     "score done with completion evidence is not guarded")
     }
 
     do {
-        let h = makeLoop(actionEvents(["done \"得分 300/300\""])) {
+        let h = makeLoop(actionEvents(["done \"已过关，得分 702/1000\""])) {
+            $0.loop.maxSteps = 1
+        }
+        let result = await h.loop.run(task: "test", session: h.session)
+        check.expectEqual(result.outcome, Loop.Outcome.done,
+                          "score done with pass marker and verify ok passes")
+        check.expectEqual(h.transport.verifyCalls, 1,
+                          "score done still follows normal verify flow")
+        check.expect(!h.session.history.contains { $0.r == "FAILED: rejected_done" },
+                     "score done with pass marker is not guarded")
+    }
+
+    do {
+        let h = makeLoop(actionEvents(["done \"正确率 5/5\""])) {
+            $0.loop.verifyBeforeDone = false
+            $0.loop.maxSteps = 1
+        }
+        let result = await h.loop.run(task: "test", session: h.session)
+        check.expectEqual(result.outcome, Loop.Outcome.done,
+                          "accuracy metric done with ok evidence passes")
+        check.expectEqual(h.transport.verifyCalls, 1,
+                          "accuracy metric done verifies even when verify is disabled")
+    }
+
+    do {
+        let h = makeLoop(actionEvents(["done \"正确率 5/5\""])) {
             $0.loop.verifyBeforeDone = false
             $0.loop.maxSteps = 1
         }
         h.transport.verifyResult = CompletionResult(text: "unknown \"无法确认\"")
         let result = await h.loop.run(task: "test", session: h.session)
         check.expectEqual(result.outcome, Loop.Outcome.exhausted,
-                          "metric done with unknown verdict is rejected")
+                          "accuracy metric done with unknown verdict is rejected")
         check.expect(h.session.history.contains { $0.r == "FAILED: verify_failed" },
-                     "metric done unknown history is FAILED: verify_failed")
+                     "accuracy metric done unknown history is FAILED: verify_failed")
         check.expect(h.session.notes.contains("结果指标缺少明确成功证据"),
-                     "metric done unknown prepends evidence hint")
+                     "accuracy metric done unknown prepends evidence hint")
         check.expect(h.session.notes.contains("验证驳回"),
-                     "metric done unknown uses verify rejection note")
+                     "accuracy metric done unknown uses verify rejection note")
         check.expectEqual(h.transport.verifyCalls, 1,
-                          "metric done unknown sends one verify request")
+                          "accuracy metric done unknown sends one verify request")
+    }
+
+    do {
+        let h = makeLoop(actionEvents(["done \"正确率 1/5，全部完成\""])) {
+            $0.loop.maxSteps = 1
+        }
+        let result = await h.loop.run(task: "test", session: h.session)
+        check.expectEqual(result.outcome, Loop.Outcome.exhausted,
+                          "unmet accuracy done is rejected by guard")
+        check.expect(h.session.history.contains { $0.r == "FAILED: rejected_done" },
+                     "unmet accuracy done history is FAILED: rejected_done")
+        check.expect(h.session.notes.contains("正确率 1/5"),
+                     "unmet accuracy done hint carries matched term")
+        check.expectEqual(h.transport.verifyCalls, 0,
+                          "unmet accuracy done rejects before verify")
     }
 
     do {

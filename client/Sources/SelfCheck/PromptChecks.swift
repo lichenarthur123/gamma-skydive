@@ -130,8 +130,10 @@ func promptChecks() {
     let verifyText = PromptBuilder.verifyText(task: "t", actions: ["click #1"])
     check.expect(verifyText.contains("即使任务文本只要求看到结算或结果画面就停下"),
                  "verify rejects unmet results even when task only asks to stop at results screen")
-    check.expect(verifyText.contains("结果指标（如得分、正确率）明显未达任务要求"),
+    check.expect(verifyText.contains("任务要求达成的结果指标（如正确率）明显未达任务要求"),
                  "verify rejects clearly unmet result metrics")
+    check.expect(verifyText.contains("仅展示得分 a/b（b 为满分或加分上限、任务未要求达到该分值）不能单独判为未完成"),
+                 "verify does not fail a done for a score below the maximum")
     check.expect(verifyText.contains("输出 ok 必须引用截图或动作记录中的明确完成证据"),
                  "verify ok requires explicit evidence")
     check.expect(verifyText.contains("证据不足时输出 unknown"),

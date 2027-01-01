@@ -1,7 +1,7 @@
 import Foundation
 
 /// Rejects `done` summaries whose own conclusion states that the task goal was
-/// not achieved (failed test, unpassed level, timeout, score below target…).
+/// not achieved (failed test, unpassed level, timeout, unmet accuracy…).
 /// Pure and deterministic so it can be unit-checked.
 public enum DoneGuard {
     private struct Rule {
@@ -117,15 +117,15 @@ public enum DoneGuard {
     private static let englishSettlementMarkers = ["game over", "game ended"]
 
     private static let chineseMetricContext = [
-        "正确率", "准确率", "得分", "结算", "游戏", "本局", "回合", "评级", "关卡", "最高关",
+        "正确率", "准确率", "结算", "游戏", "本局", "回合", "评级", "关卡", "最高关",
     ]
 
     private static let englishMetricContext = [
-        "accuracy", "score", "game", "level", "round", "settlement",
+        "accuracy", "game", "level", "round", "settlement",
     ]
 
     private static let chineseEvidenceKeywords = [
-        "正确率", "准确率", "得分", "结算",
+        "正确率", "准确率", "结算",
         "游戏结束", "游戏已结束", "游戏已经结束",
         "本局结束", "本局已结束", "本局已经结束",
         "本回合结束", "本回合已结束", "本回合已经结束",
@@ -133,7 +133,7 @@ public enum DoneGuard {
     ]
 
     private static let englishEvidenceKeywords = [
-        "accuracy", "score", "game over", "game ended", "settlement",
+        "accuracy", "game over", "game ended", "settlement",
     ]
 
     private struct MetricPattern {
@@ -147,11 +147,10 @@ public enum DoneGuard {
 
     private static let chineseMetricPatterns = [
         MetricPattern("(?:正确率|准确率)\\s*(?:为|是|[:：=])?\\s*([0-9]+(?:\\.[0-9]+)?)\\s*[\\/／]\\s*([0-9]+(?:\\.[0-9]+)?)"),
-        MetricPattern("得分\\s*(?:为|是|[:：=])?\\s*([0-9]+(?:\\.[0-9]+)?)\\s*[\\/／]\\s*([0-9]+(?:\\.[0-9]+)?)"),
     ]
 
     private static let englishMetricPatterns = [
-        MetricPattern("\\b(?:accuracy|score|scored)\\b\\s*(?:(?:of|is|was|at)\\s*)?[:=]?\\s*([0-9]+(?:\\.[0-9]+)?)\\s*/\\s*([0-9]+(?:\\.[0-9]+)?)",
+        MetricPattern("\\baccuracy\\b\\s*(?:(?:of|is|was|at)\\s*)?[:=]?\\s*([0-9]+(?:\\.[0-9]+)?)\\s*/\\s*([0-9]+(?:\\.[0-9]+)?)",
                       english: true),
     ]
 
@@ -193,10 +192,12 @@ public enum DoneGuard {
         return nil
     }
 
-    /// True when `text` reports settlement or score metrics without an explicit
-    /// success marker (e.g. "本局结束，得分 45/300，正确率 1/5"). The loop treats
-    /// such a `done` as needing explicit verification evidence: it verifies even
-    /// when `verify_before_done` is off, and only an `ok` verdict passes.
+    /// True when `text` reports settlement context or an accuracy metric without
+    /// an explicit success marker (e.g. "本局结束，正确率 1/5"). Score ratios
+    /// such as "得分 702/1000" are deliberately excluded: the denominator is a
+    /// full-score or bonus cap, not a pass threshold, so a score alone must not
+    /// force strict verification. The loop verifies such a `done` even when
+    /// `verify_before_done` is off, and only an `ok` verdict passes.
     public static func requiresSuccessEvidence(in text: String?) -> Bool {
         guard let text else { return false }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
