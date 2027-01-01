@@ -1,7 +1,7 @@
 # 客户端骨架（Client Skeleton）
 
 - 状态：骨架 / v0.11
-- 最后更新：2026-12-29
+- 最后更新：2027-01-01
 - 范围：本机进程的架构、模块边界、内部接口、提示词装配、动作语义、安全规则、日志与恢复
 - 权威性：本文档是**客户端架构与本地契约**的权威来源。跨端 HTTP/SSE 契约见 `docs/server-skeleton.md` §4；两者冲突时以服务端文档的 API 定义为准，并在同一提交内修正本文档引用。
 
@@ -317,6 +317,7 @@ ElementTable { id: string, frame_id: string, built_ts: int, elements: [Element] 
 - 动作生成截图在 `prompt.coordinate_grid=true` 时由 `ScreenshotGrid.overlay` 叠加淡色坐标网格：按 `prompt.coordinate_grid_interval`（默认 100 px，校验范围 20–200）逐条画细线，并在每个网格刻度处标注像素值（上边缘/左边缘 `0`、`interval`、`2×interval`…；50 px 间隔 12 pt 字不重叠），重编码为 JPEG q70 且宽高不变；`done` 校验的双图不叠加；默认 `false` 时截图字节与未开启网格完全一致
 - 单次请求最多 1 张图（`done` 校验为 2 张）；图片长边 ≤ 1280（服务端上限 1600）
 - 可选坐标精修请求（`loop.coordinate_refinement=true` 且动作为带 `x y` 目标的 `click` / `double` / `right` / `move`，或像素坐标 `drag` 的起点与终点）：动作执行前另外发非流式 `POST /v1/chat/completions`（单点动作 1 次；`drag` 起点、终点各 1 次并行，一次动作最多 2 次），文案与文法独立在 `CoordinateRefiner.swift`（不改 `PromptBuilder.stepRules`）：每次 `messages` 为一条 `system`（通用坐标核对规则，不含任何 case 原文）+ 一条 `user`（`text` 说明当前点/端点、放大倍数与裁剪左上角对应原图坐标 + 1 张裁剪放大图 `image_url`），`temperature=0`、`max_tokens=32`、`chat_template_kwargs.enable_thinking=false`、`guided_grammar` 只允许 `keep` 或两个整数；不带元素表、历史、笔记，也不改动动作生成请求
+- 解析失败重试请求（仅当首次尝试出现 `parse_error` 且本步尚未执行任何有效动作时发出）：按当前 `session.history`（已含 `parse_error: <细节>` 记录）与 `session.notes` 重建 `stepRequest`，`temperature=0`；`[notes]` 前置通用解析错误反馈（`上一条输出无法解析（<失败原因>）…每行一个完整动作…`，不含任何 case 专属名词），该反馈只进入本次重试请求，不写入 `session.notes`。空回复重试仍复用原请求仅将 `temperature` 置 0。
 - `session` / `step` / `frame_id` 只进客户端日志，不发给服务端
 - 图像不带尺寸字段：模型按解码后的 JPEG 像素理解坐标，元素中心点与图像同一坐标系；网格刻度与输出动作坐标均使用同一截图坐标系
 
@@ -407,7 +408,7 @@ elements.build(frame: Frame) -> ElementTable
 elements.resolve(table: ElementTable, n: int) -> Element | Stale
 
 prompt.step_request(task, caps, elements, history, notes, image, prompt) -> ChatRequest
-prompt.step_request(..., temperature: 0) -> ChatRequest   # 空回复重试
+prompt.step_request(..., temperature: 0) -> ChatRequest   # 空回复/解析失败重试
 prompt.verify_request(task, actions, before, after, max_tokens) -> ChatRequest
 prompt.step_system(caps) -> str
 prompt.step_user_text(task, elements, history, notes, prompt) -> str
@@ -425,6 +426,7 @@ stream.chunk_events(data) -> list[CompletionEvent]   # [DONE] / delta / finish /
 line_buffer.feed(text) -> list[str]              # 按 \n 切完整行，去 \r、trim、跳空行
 line_buffer.finish(finish_reason) -> list[str]   # stop 时 flush 尾行；length/None 丢弃尾行
 dsl.parse(line: str) -> Action | ParseError
+dsl.split_compound(line: str) -> list[str] | None   # 引号感知按 and/then 拆分合成句，全部子句可解析才返回
 dsl.validate(action, caps) -> Ok | Reject
 
 input.plan(action, mapping, held) -> list[OSEvent] | Reject   # 元素与文本目标先解析为点
@@ -489,7 +491,14 @@ def run(task, mode):
         base = prompt.step_request(task, caps, table.wire_lines, session.history,
                                    session.notes, frame.jpeg, config.prompt)
         for attempt in (0, 1):                   # 第二次 temperature=0
-            request = base if attempt == 0 else base.with_temperature(0)
+            if attempt == 0:
+                request = base
+            elif parse_failed:                   # 解析失败：带 parse_error 历史与反馈重建请求
+                request = prompt.step_request(..., history=session.history,
+                                              notes=parse_feedback + session.notes,
+                                              temperature=0)
+            else:
+                request = base.with_temperature(0)   # 空回复重试
             lines = line_buffer()
             async for event in transport.stream(request):
                 if session.generation_changed(): transport.cancel(); return stopped
@@ -501,7 +510,7 @@ def run(task, mode):
             for line in lines.finish(finish_reason):
                 handle_line(line)                # 仅 finish_reason=stop 时 flush 尾行
             if no_valid_line and not executed and not stopped and not stream_failed:
-                continue                         # 空回复用 temperature=0 重试一次
+                continue                         # temperature=0 重试一次（解析失败时重建请求）
             break
 
         if pending_done: verify_and_finish()     # 见下
@@ -512,7 +521,7 @@ def run(task, mode):
         check_repeat_guard()
 
 def handle_line(line):
-    action = dsl.parse(line)                     # 失败 → history: parse_error
+    action = dsl.parse(line)                     # 失败 → 尝试引号感知拆分 and/then 合成句；仍失败 → history: parse_error
     if unknown element -> history FAILED: stale_target; stop stream
     if invalid caps/bounds -> history FAILED: <why>; continue
     if duplicate action beyond repeat limit -> history BLOCKED: duplicate action ...; stop stream
@@ -531,7 +540,7 @@ def handle_line(line):
 
 要点：
 
-- 只执行**完整行**。空回复或只有无法解析的行：用 `temperature=0` 重试一次；仍无有效行计入静默步；本步只有 `say`（没有任何 `say` 之外的有效动作行）同样计入静默步。`finish_reason=length` 或缺失时丢弃未换行尾行，只有 `stop` 才 flush 尾行。
+- 只执行**完整行**。空回复或只有无法解析的行：用 `temperature=0` 重试一次；仍无有效行计入静默步；本步只有 `say`（没有任何 `say` 之外的有效动作行）同样计入静默步。解析失败重试不复用旧请求，而是按最新 `session.history`（含 `parse_error` 记录）重建 `stepRequest` 并在 `[notes]` 前置通用解析错误反馈（含失败原因与「每行一个完整动作」要求，纯通用措辞；不写入 `session.notes`），`emit("parse_error: retrying with parse feedback and temperature 0")`；空回复重试仍只将原请求 `temperature` 置 0 并 `emit("empty reply: retrying with temperature 0")`。`LineParser.parse` 失败的行先经 `LineParser.splitCompound` 按引号外 `and` / `then` 连接词拆成多个子句，全部子句可独立解析时才逐条交给 `handleLine`（如 `type "..." and press enter` 拆成 `type "..."` 与 `press enter`；引号内连接词不拆，解析失败或子句非法不拆）；`parse` 本身对原始合成句仍返回失败，DSL 文法语义不变，拆出的动作照常写历史。`finish_reason=length` 或缺失时丢弃未换行尾行，只有 `stop` 才 flush 尾行。
 - `capture.latest` 优先返回采集时刻晚于 `after` 的帧；若屏幕没有变化、等待到 `wait_ms` 仍无新帧，则返回环形缓冲中的最新帧（动作没有引起画面变化时即动作前那一帧），只有缓冲为空才返回 `None`。这样静态页面不会因 `heartbeat_s` 与等待窗口同为 1 s 的竞态白丢一步。
 - 坐标精修（`loop.coordinate_refinement`，默认 `false`；开启后对带 `x y` 目标的单点像素坐标动作 `click` / `double` / `right` / `move` 以及像素坐标 `drag`（含多点 `drag x1 y1 x2 y2 x3 y3 ...`）的起点与终点生效；`scroll` / `point`、元素 `#N` 寻址与语义动作不处理）：在动作交给 `runner.run` 前、漂移补偿之前，用 `ctx.frame.jpeg` 以目标点为中心裁出 `2 × loop.coordinate_refinement_radius`（默认 240，校验 100–600）像素窗口（窗口尺寸不超过帧，裁剪原点 clamp 到帧内；超出边缘时窗口贴边），按最多 3 倍放大（同时受长边 ≤ 1600 px 限制，实际倍数记入 `CropRegion.scale`）重编码为 JPEG（q0.8），随后单独发非流式 `model.complete`（`CoordinateRefiner.refineRequest`：`temperature=0`、`max_tokens=32`、`enable_thinking=false`、`guided_grammar=CoordinateRefiner.refineEBNF`，文案含任务文本、当前坐标、裁剪左上角对应原图坐标与放大倍数，通用措辞）。单点动作发 1 次请求；`drag` 通过 `CoordinateRefiner.refinableDragEndpoints` 取起点与终点，分别以各自为中心裁剪并各发 1 次 `complete`（并行发出、各自 4 s 超时，总墙钟约一个 4 s 期限；多点 `drag` 的 `via` 中间点保持原样，`replacingDragEndpoints` 只替换精修成功的端点），单个端点失败只回退该端点原坐标、不阻塞主流程。提示要求模型只输出 `keep` 或修正后的原图坐标 `x y`；`CoordinateRefiner.parse` 解析 `keep` 或两个整数并 clamp 到帧范围，任何空响应、非法格式、请求失败或超过 4 s 超时都静默回退原坐标。单点动作精修成功（坐标变化）时替换目标点并 `emit("coordinate_refinement: <旧x>,<旧y> -> <新x>,<新y>")`；`keep` 时 `emit("coordinate_refinement: keep <x>,<y>")`；跳过时 `emit("coordinate_refinement: skip decode_failed|timeout|request_failed|unparsable")`。`drag` 在两端结果都返回后按起点、终点顺序各发一条带标签的事件：`coordinate_refinement: drag start <旧x>,<旧y> -> <新x>,<新y>` / `drag start keep <x>,<y>` / `drag start skip <reason>`，终点同理使用 `drag end`。执行、历史、`actions` 与 `act` 日志均使用精修后（再经漂移补偿平移）的动作行；默认关闭时零开销、不额外发请求、行为与旧版完全一致。精修先于漂移补偿：精修以模型看到的帧为基准修正读数，随后漂移补偿把该坐标按模型帧到最新帧的平移量换算到当前屏幕。`CoordinateRefiner.cropToOriginal` 另提供把放大图像素坐标换算回原图坐标并 clamp 的纯函数，供自检与后续扩展使用。
 - 坐标动作漂移补偿（`loop.drift_compensation`，默认 `false`；开启后仅对带屏幕坐标的动作 `click` / `double` / `right` / `move` / `drag` / `scroll` / `point` 生效，元素寻址与非坐标动作不受影响）：在动作交给 `runner.run` 前同步取一帧最新画面（`capture.latest(after: now, wait_ms: 0)`，非阻塞），若其 `ts` 不晚于模型帧、尺寸不一致或 JPEG 解码失败则放弃并 `emit("drift: skip <reason>")`。否则把模型帧与新帧都解码为灰度图（最长边 640，`DriftCompensator.grayImage`），做 2× 降采样金字塔 SAD 平移搜索：粗层全范围搜索（单轴最大位移 `loop.drift_compensation_max_px`，默认 400 px；重叠区域不足半幅的位移跳过），逐层细化到灰度图像素级，再折算回原始帧像素。仅当帧纹理（灰度标准差）≥2、最佳位移匹配代价低于零位移代价的 0.8 倍（`best < zero * 0.8`）、且单轴位移 ≥6 px 且 ≤ 上限时才应用：`drag` 的起点、全部 `via` 中间点与终点以及 `to` 坐标等所有屏幕坐标均平移并 clamp 到 `[0, width-1] × [0, height-1]`，其它字段保持不变；执行、历史、`actions` / `ctx.executedLines` / `ctx.sessionActions` 与 `act` 日志均使用平移后的动作行，并 `emit("drift: dx=<dx> dy=<dy> applied")`。位移低于 6 px（含静态画面）、置信不足、位移超过上限或纹理过低均放弃，分别 `emit("drift: skip below_min|no_confident_match|too_large|low_texture|size_mismatch|decode_failed|no_new_frame")`。默认关闭时零开销、行为与旧版完全一致。
@@ -834,7 +843,7 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 | `done` 文本自相矛盾（`DoneGuard` 命中） | 拦下 `done`，历史记 `FAILED: rejected_done`，`notes` 前置 `结论自相矛盾：done 文本显示任务未达成（<命中词>）…`，跳过 verify；`blockedDones` 与 verify 驳回共用计数，连续 `no_progress_limit` 次以 `failed` 结束（原因 `done rejected N times`） |
 | `done` 校验返回 `reject` | 拦下 `done`，历史记 `FAILED: verify_failed`，`notes` 前置 `验证驳回：<reason>`，继续下一步；连续 `no_progress_limit` 次以 `failed` 结束 |
 | `done` 校验返回 `ok` / `unknown` / 空 / 无法解析 / 请求异常 | 仅 `ok` 直接通过；其余按无结论 fail-open，`done` 照常生效，日志记 `verify skipped` / `verify error` |
-| 空回复或只有非法行 | 用 `temperature=0` 重试一次；仍无有效动作行计入静默步；本步只有 `say` 而无其他动作也计入静默步 |
+| 空回复或只有非法行 | 引号感知合成句（如 `type "..." and press enter`）先按 `and` / `then` 拆成独立动作逐条执行；仍非法时用 `temperature=0` 重试一次，解析失败重试按含 `parse_error` 的最新历史重建请求并在 `[notes]` 前置通用解析错误反馈；仍无有效动作行计入静默步；本步只有 `say` 而无其他动作也计入静默步 |
 | 坐标精修超时 / 请求失败 / 解析失败 | 静默回退原坐标继续执行，`emit("coordinate_refinement: skip timeout|request_failed|decode_failed|unparsable")`（`drag` 带 `drag start` / `drag end` 标签，两端独立回退），不阻塞主流程 |
 | 动作执行失败 | 结果回传，让模型下一步自行修正；连续 3 次同类失败升级确认 |
 | 无进展 | 连续 3 步没有 `say` 之外的有效动作行（含只有 `say`）→ 每步前置「下一步必须输出界面动作」提示，连续 3 步终止；动作序列重复（达 `no_progress_limit` 提示禁止原样重发，超过阈值拒绝执行并记 `BLOCKED: duplicate action ...`，`2×` 终止）、两步交替重复（同档提示/拒绝/终止）、仅 `wait` / `point` / `move` / `focus` 等不改屏动作（达 `no_progress_limit` 提示，`2×` 终止）或会改变屏幕的动作连续 3 步没有引起画面变化 → 写提示 / `no_progress` 终止 |
@@ -863,7 +872,7 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 
 失败分类固定为四类，便于定位：定位错、理解错、执行错、验证错。
 
-自检：`cd client && swift run self-check` 跑纯逻辑检查（坐标换算、变化门控、元素表与 stale、DSL、动作文法与校验、提示词组装、截图坐标网格、坐标精修、`done` 文本守卫、漂移补偿、事件日志读取与观察注入、流式行缓冲、SSE 与 chunk 映射、配置与端点解析、基准评分、主循环），全绿时退出码 0；2026-12-29 为 1237 项通过。Command Line Tools 不带 XCTest，因此检查以普通可执行目标实现；迁移到 Xcode 后可平移为 XCTest。
+自检：`cd client && swift run self-check` 跑纯逻辑检查（坐标换算、变化门控、元素表与 stale、DSL、动作文法与校验、提示词组装、截图坐标网格、坐标精修、`done` 文本守卫、漂移补偿、事件日志读取与观察注入、流式行缓冲、SSE 与 chunk 映射、配置与端点解析、基准评分、主循环），全绿时退出码 0；2027-01-01 为 1280 项通过。Command Line Tools 不带 XCTest，因此检查以普通可执行目标实现；迁移到 Xcode 后可平移为 XCTest。
 
 ### 13.1 与服务端联调结论（2026-12-17）
 
@@ -995,3 +1004,4 @@ gy = frame.display.y + (shot_y + 0.5) * frame.display.height_pt / frame.height
 | 2026-12-29 | §4.2 / §7.4 / §14：AX 元素表新增应用菜单栏提取（根节点 `kAXMenuBarAttribute` 的 `AXMenuBarItem` 及已展开菜单的 `AXMenuItem`）；菜单栏项与已展开菜单项追加在所有窗口元素之后（`windowIndex` 排在窗口之后，只在窗口控件未占满 `ax.max_elements` 时使用剩余配额），`label` 取 `AXTitle` 截断 64 字符、空标题分隔符跳过，已展开菜单沿 `AXMenu → AXMenuItem` 最多下探 6 层并受 `ax.max_nodes` / `ax.budget_ms` 约束，坐标走 `frame.mapping.toShot`；`ElementCompaction.preference` 把 `menubaritem` 与 `menuitem` 列为最具体控件，纯逻辑抽为 `MenuBarElements` 与 `ElementReadingOrder`；`noControls` 缓存仍只按窗口元素计数与判定；§13 自检 988 → 1025 项（合并 #13 提示词规则后）；§14 移除菜单栏未进元素表的未决项 | 元素表此前只有窗口工具栏控件，模型无法用元素编号操作菜单栏与展开菜单，只能盲点屏幕顶部坐标导致菜单类任务失败 |
 | 2026-12-29 | §4.3 system 规则新增终端单行命令与真实路径确认、`say` 不等于界面或文件产出、长字体/选项面板用键盘或搜索定位、连续无变化或空响应自纠错等通用约束；`PromptChecks` 补 16 项短语断言并保持 case 禁用词覆盖；§13 自检 988 → 1004 项 | 失败会话复盘：模型在终端反复使用臆测路径与带换行的长命令、连续多步重复点击无变化、只输出 `say` 记录结果而未实际生成目标文件、长字体列表面板反复滚动盲点并出现空响应；新增完全通用的应用级规则以提升稳健性 |
 | 2026-12-29 | §4.2 / §13：菜单栏提取改为先于窗口遍历执行，使用独立时间预算 100 ms 与节点上限 `min(ax.max_nodes, 400)`，不再复用窗口遍历的 elapsed 与剩余节点预算；菜单栏行仍追加在所有窗口元素之后、只占窗口控件之后的剩余 `ax.max_elements` 配额，`noControls` 判定仍只按窗口元素；`MenuBarElements` 新增 `budgetMS` / `maxNodes` / `nodeBudget(configuredMaxNodes:)` / `deadline(nowNanos:)` 纯函数；§13 自检 1231 → 1237 项 | TextEdit 字体面板等多窗口场景下窗口遍历耗时超过 `ax.budget_ms` 或用尽剩余节点预算，`collectMenuBar` 直接返回空，元素表 0 个 `menubaritem` 导致 export-pdf 等菜单任务失败 |
+| 2027-01-01 | 解析失败重试改为重建请求：`Loop` 记录 `parse_error` 细节，重试时按当前 `session.history`（含 `parse_error` 记录）与 `session.notes` 重新调用 `PromptBuilder.stepRequest(..., temperature: 0)`，在 `[notes]` 前置通用解析错误反馈（失败原因 + 每行一个完整动作，不含 case 专属名词、不写入 `session.notes`），空回复重试保持原请求仅置 `temperature=0`；新增 `LineParser.splitCompound` 引号感知按 `and`/`then` 拆分合成句（如 `type "..." and press enter`），仅当全部子句可独立解析时由 `Loop.handleLine` 逐条执行，`LineParser.parse` 对原始合成句仍失败、DSL 文法语义不变；§4.3 / §5 / §6 / §11 / §13 同步；`DSLChecks` / `LoopChecks` 补断言，自检 1237 → 1280 项 | arenabench 基线 13 次 `parse_error` 均为首次解析失败后重试复用旧 `baseRequest`（未带解析错误反馈）导致二次同错，8 次 `empty reply` 均由首次解析失败触发；9 次为 `type "..." and press enter` 合成句，4 次为散文/推理文本；需要让重试看到失败原因并兼容常见合成句，不改验证语义与基准任务 |
