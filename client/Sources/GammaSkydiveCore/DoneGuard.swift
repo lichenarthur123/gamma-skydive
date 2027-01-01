@@ -99,11 +99,60 @@ public enum DoneGuard {
 
     private static let chineseSuccessMarkers = [
         "通关成功", "挑战成功", "过关成功", "成功过关", "已过关", "恭喜过关",
-        "任务完成", "任务已完成", "成功完成",
+        "已通关", "结算成功", "任务完成", "任务已完成", "成功完成",
     ]
 
     private static let englishSuccessMarkers = [
         "level passed", "level cleared", "you win", "victory", "success",
+    ]
+
+    private static let chineseSettlementMarkers = [
+        "游戏已经结束", "游戏已结束", "游戏结束",
+        "本局已经结束", "本局已结束", "本局结束",
+        "本回合已经结束", "本回合已结束", "本回合结束",
+        "本轮已经结束", "本轮已结束", "本轮结束",
+        "结算",
+    ]
+
+    private static let englishSettlementMarkers = ["game over", "game ended"]
+
+    private static let chineseMetricContext = [
+        "正确率", "准确率", "得分", "结算", "游戏", "本局", "回合", "评级", "关卡", "最高关",
+    ]
+
+    private static let englishMetricContext = [
+        "accuracy", "score", "game", "level", "round", "settlement",
+    ]
+
+    private static let chineseEvidenceKeywords = [
+        "正确率", "准确率", "得分", "结算",
+        "游戏结束", "游戏已结束", "游戏已经结束",
+        "本局结束", "本局已结束", "本局已经结束",
+        "本回合结束", "本回合已结束", "本回合已经结束",
+        "本轮结束", "本轮已结束", "本轮已经结束",
+    ]
+
+    private static let englishEvidenceKeywords = [
+        "accuracy", "score", "game over", "game ended", "settlement",
+    ]
+
+    private struct MetricPattern {
+        let regex: NSRegularExpression?
+
+        init(_ pattern: String, english: Bool = false) {
+            self.regex = try? NSRegularExpression(
+                pattern: pattern, options: english ? [.caseInsensitive] : [])
+        }
+    }
+
+    private static let chineseMetricPatterns = [
+        MetricPattern("(?:正确率|准确率)\\s*(?:为|是|[:：=])?\\s*([0-9]+(?:\\.[0-9]+)?)\\s*[\\/／]\\s*([0-9]+(?:\\.[0-9]+)?)"),
+        MetricPattern("得分\\s*(?:为|是|[:：=])?\\s*([0-9]+(?:\\.[0-9]+)?)\\s*[\\/／]\\s*([0-9]+(?:\\.[0-9]+)?)"),
+    ]
+
+    private static let englishMetricPatterns = [
+        MetricPattern("\\b(?:accuracy|score|scored)\\b\\s*(?:(?:of|is|was|at)\\s*)?[:=]?\\s*([0-9]+(?:\\.[0-9]+)?)\\s*/\\s*([0-9]+(?:\\.[0-9]+)?)",
+                      english: true),
     ]
 
     /// Returns the matched phrase when `text` explicitly concludes the goal
@@ -121,15 +170,70 @@ public enum DoneGuard {
             return rule.needle
         }
 
-        if trimmed.contains("游戏结束"),
-           !chineseSuccessMarkers.contains(where: { trimmed.contains($0) }) {
-            return "游戏结束"
+        if !chineseSuccessMarkers.contains(where: { trimmed.contains($0) }) {
+            if let marker = chineseSettlementMarkers.first(where: { trimmed.contains($0) }) {
+                return marker
+            }
+            if let metric = unmetMetric(in: trimmed, patterns: chineseMetricPatterns,
+                                        context: chineseMetricContext)
+            {
+                return metric
+            }
         }
-        if lower.contains("game over"),
-           !englishSuccessMarkers.contains(where: { lower.contains($0) }) {
-            return "game over"
+        if !englishSuccessMarkers.contains(where: { lower.contains($0) }) {
+            if let marker = englishSettlementMarkers.first(where: { lower.contains($0) }) {
+                return marker
+            }
+            if let metric = unmetMetric(in: trimmed, patterns: englishMetricPatterns,
+                                        context: englishMetricContext)
+            {
+                return metric
+            }
         }
         return nil
+    }
+
+    /// True when `text` reports settlement or score metrics without an explicit
+    /// success marker (e.g. "本局结束，得分 45/300，正确率 1/5"). The loop treats
+    /// such a `done` as needing explicit verification evidence: it verifies even
+    /// when `verify_before_done` is off, and only an `ok` verdict passes.
+    public static func requiresSuccessEvidence(in text: String?) -> Bool {
+        guard let text else { return false }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let lower = trimmed.lowercased()
+        if chineseSuccessMarkers.contains(where: { trimmed.contains($0) }) { return false }
+        if englishSuccessMarkers.contains(where: { lower.contains($0) }) { return false }
+        if chineseEvidenceKeywords.contains(where: { trimmed.contains($0) }) { return true }
+        if englishEvidenceKeywords.contains(where: { lower.contains($0) }) { return true }
+        return chineseMetricPatterns.contains { hasMetric($0, in: trimmed) }
+            || englishMetricPatterns.contains { hasMetric($0, in: trimmed) }
+    }
+
+    private static func unmetMetric(in text: String, patterns: [MetricPattern],
+                                    context: [String]) -> String? {
+        guard context.contains(where: { text.range(of: $0, options: [.caseInsensitive]) != nil })
+        else { return nil }
+        let ns = text as NSString
+        let full = NSRange(location: 0, length: ns.length)
+        for pattern in patterns {
+            guard let regex = pattern.regex else { continue }
+            for match in regex.matches(in: text, options: [], range: full) {
+                guard match.numberOfRanges >= 3,
+                      let scored = Double(ns.substring(with: match.range(at: 1))),
+                      let total = Double(ns.substring(with: match.range(at: 2))),
+                      total > 0, scored < total
+                else { continue }
+                return ns.substring(with: match.range)
+            }
+        }
+        return nil
+    }
+
+    private static func hasMetric(_ pattern: MetricPattern, in text: String) -> Bool {
+        guard let regex = pattern.regex else { return false }
+        let full = NSRange(location: 0, length: (text as NSString).length)
+        return regex.firstMatch(in: text, options: [], range: full) != nil
     }
 
     private static func matches(_ text: String, rule: Rule) -> Bool {
