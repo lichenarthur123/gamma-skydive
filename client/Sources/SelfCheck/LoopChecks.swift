@@ -804,11 +804,13 @@ func loopChecks() async {
         let result = await h.loop.run(task: "test", session: h.session)
         check.expectEqual(result.outcome, Loop.Outcome.noProgress,
                           "repeated undo presses are bounded and stop")
-        check.expectEqual(result.steps, 4, "repeated undo counted")
+        check.expectEqual(result.steps, 5, "repeated undo counted with one switch-strategy chance")
         check.expectEqual(h.runner.actions.count, 2,
                           "repeated undo runs only up to the limit before blocking")
         check.expect(h.session.history.contains { $0.r.hasPrefix("BLOCKED: duplicate action") },
                      "repeated undo records a blocked history result")
+        check.expect(h.session.notes.contains("禁止重复相同的动词或按键组合"),
+                     "repeated undo reaches the strategy-switch hint")
     }
 
     do {
@@ -848,13 +850,120 @@ func loopChecks() async {
         let result = await h.loop.run(task: "test", session: h.session)
         check.expectEqual(result.outcome, Loop.Outcome.noProgress,
                           "alternating actions are blocked and stop early")
-        check.expectEqual(result.steps, 6, "alternating repeats counted")
+        check.expectEqual(result.steps, 7, "alternating repeats counted with one switch-strategy chance")
         check.expectEqual(h.runner.actions.count, 4,
                           "alternating repeats run only until the limit")
         check.expect(h.session.history.contains { $0.r.hasPrefix("BLOCKED") },
                      "alternating repeat records a blocked result")
         check.expect(h.session.notes.contains("动作在两个操作之间交替重复"),
                      "alternating hint still reaches notes")
+        check.expect(h.session.notes.contains("禁止重复相同的动词或按键组合"),
+                     "alternating repeats reach the strategy-switch hint")
+    }
+
+    do {
+        let h = makeLoop(actionEvents([])) {
+            $0.loop.noProgressLimit = 2
+            $0.loop.maxSteps = 5
+        }
+        h.source.changedSince = false
+        h.transport.scripts = [
+            actionEvents(["drag 100 100 200 200"]),
+            actionEvents(["drag 300 100 400 200"]),
+            actionEvents(["drag 500 100 600 200"]),
+            actionEvents(["click 700 100"]),
+            actionEvents(["click 800 100"]),
+        ]
+        var events: [String] = []
+        h.loop.onEvent = { events.append($0) }
+        var ran = 0
+        h.runner.onRun = { _ in
+            ran += 1
+            if ran == 5 { h.source.changedSince = true }
+        }
+        let result = await h.loop.run(task: "test", session: h.session)
+        check.expectEqual(result.outcome, Loop.Outcome.exhausted,
+                          "coordinate-jitter no-effect streak keeps running with hint")
+        check.expectEqual(result.steps, 5, "no-effect streak hint does not consume extra steps")
+        check.expectEqual(h.runner.actions.count, 5,
+                          "no-effect streak hint lets later distinct actions run")
+        check.expect(events.contains { $0 == "hint: switch strategy" },
+                     "no-effect streak emits switch-strategy event")
+        check.expect(h.session.notes.contains("禁止重复相同的动词或按键组合"),
+                     "no-effect streak prepends strategy-switch hint")
+        check.expect(h.session.notes.contains("改用元素编号点击"),
+                     "strategy hint suggests generic alternative actions")
+        for word in ["雪地", "落水", "企鹅", "墨水", "画布", "拱形桥", "缺口", "鱼", "小鱼", "桥", "杯"] {
+            check.expect(!h.session.notes.contains(word),
+                         "strategy hint avoids case-specific word: \(word)")
+        }
+    }
+
+    do {
+        let h = makeLoop(actionEvents([])) {
+            $0.loop.noProgressLimit = 2
+            $0.loop.maxSteps = 6
+        }
+        h.transport.scripts = Array(repeating: actionEvents(["press cmd+l"]), count: 6)
+        var events: [String] = []
+        h.loop.onEvent = { events.append($0) }
+        let result = await h.loop.run(task: "test", session: h.session)
+        check.expectEqual(result.outcome, Loop.Outcome.noProgress,
+                          "repeated chord still terminates after the escape chance")
+        check.expectEqual(result.steps, 5,
+                          "blocked repeat gets one extra step after reaching 2x limit")
+        check.expectEqual(h.runner.actions.count, 2,
+                          "repeated chord runs only up to the limit")
+        check.expect(events.contains { $0 == "hint: switch strategy" },
+                     "repeat escape emits switch-strategy event")
+        check.expect(h.session.notes.contains("禁止重复相同的动词或按键组合"),
+                     "repeat escape prepends strategy-switch hint")
+    }
+
+    do {
+        let h = makeLoop(actionEvents([]), elements: [testElement(1)]) {
+            $0.loop.noProgressLimit = 2
+            $0.loop.maxSteps = 5
+        }
+        h.transport.scripts = [
+            actionEvents(["press cmd+l"]),
+            actionEvents(["press cmd+l"]),
+            actionEvents(["press cmd+l"]),
+            actionEvents(["press cmd+l"]),
+            actionEvents(["click #1"]),
+        ]
+        let result = await h.loop.run(task: "test", session: h.session)
+        check.expectEqual(result.outcome, Loop.Outcome.exhausted,
+                          "alternative action after repeat escape runs")
+        check.expectEqual(h.runner.actions.count, 3,
+                          "repeat escape lets an alternative action execute")
+        check.expectEqual(h.runner.actions.last?.verb, Verb.click,
+                          "alternative click is the action that runs after escape")
+        check.expect(h.session.history.contains { $0.r.hasPrefix("BLOCKED: duplicate action") },
+                     "repeated chord is still blocked before escape")
+        check.expectEqual(h.session.history.last?.r, "ok", "alternative action succeeds")
+    }
+
+    do {
+        let h = makeLoop(actionEvents([])) {
+            $0.loop.noProgressLimit = 2
+            $0.loop.maxSteps = 5
+        }
+        h.transport.scripts = [
+            actionEvents(["press cmd+l"]),
+            actionEvents(["press command+l"]),
+            actionEvents(["press l+cmd"]),
+            actionEvents(["press cmd+l"]),
+            actionEvents(["press cmd+l"]),
+        ]
+        let result = await h.loop.run(task: "test", session: h.session)
+        check.expectEqual(result.outcome, Loop.Outcome.noProgress,
+                          "equivalent press chords share one repeat key")
+        check.expectEqual(h.runner.actions.count, 2,
+                          "equivalent press chords are blocked after the limit")
+        check.expect(h.session.history.contains {
+            $0.r.hasPrefix("BLOCKED: duplicate action") && $0.a.contains("cmd+l")
+        }, "equivalent press chord records a blocked result")
     }
 
     do {
