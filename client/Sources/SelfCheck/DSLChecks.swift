@@ -106,6 +106,27 @@ func dslChecks() {
     check.expect(parse("focus 10 20") == nil, "focus point")
     check.expectEqual(parseError("type \"oops"), ParseError.unterminatedString, "unterminated")
 
+    check.expect(parse("type \"hello\" and press enter") == nil,
+                 "compound line stays invalid for parse")
+    check.expectEqual(LineParser.splitCompound("type \"hello\" and press enter"),
+                      ["type \"hello\"", "press enter"], "compound split type and press enter")
+    check.expectEqual(LineParser.splitCompound("type \"a and b\" and press enter"),
+                      ["type \"a and b\"", "press enter"], "compound split ignores and inside quotes")
+    check.expectEqual(LineParser.splitCompound("type \"say \\\"and\\\" ok\" and press enter"),
+                      ["type \"say \\\"and\\\" ok\"", "press enter"],
+                      "compound split respects escaped quotes")
+    check.expectEqual(LineParser.splitCompound("click #7 THEN type \"x\""),
+                      ["click #7", "type \"x\""], "compound split is case-insensitive")
+    check.expectEqual(LineParser.splitCompound("`act type \"x\" and press cmd+s`"),
+                      ["type \"x\"", "press cmd+s"], "compound split normalizes wrappers")
+    check.expectNil(LineParser.splitCompound("type \"hello\""), "single action is not compound")
+    check.expectNil(LineParser.splitCompound("type \"hello\" and dance"),
+                    "compound with invalid clause stays unsplit")
+    check.expectNil(LineParser.splitCompound("type \"hello\" and"),
+                    "trailing connector stays unsplit")
+    check.expectNil(LineParser.splitCompound("click #1 or press enter"),
+                    "unsupported connector stays unsplit")
+
     let inBounds = Action(verb: .click, target: Target.point(Point(10, 10)))
     check.expect(LineParser.validate(inBounds, caps: caps, imageWidth: 1280, imageHeight: 831).isSuccess,
                  "in bounds rejected")

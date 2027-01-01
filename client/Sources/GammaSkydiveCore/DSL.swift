@@ -152,7 +152,7 @@ public enum LineParser {
         case string(String)
     }
 
-    public static func parse(_ raw: String) -> Result<Action, ParseError> {
+    static func normalizedLine(_ raw: String) -> String {
         var line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if line.count >= 2, line.hasPrefix("`"), line.hasSuffix("`") {
             line = String(line.dropFirst().dropLast()).trimmingCharacters(in: .whitespaces)
@@ -160,6 +160,74 @@ public enum LineParser {
         if line.lowercased().hasPrefix("act ") {
             line = String(line.dropFirst(4)).trimmingCharacters(in: .whitespaces)
         }
+        return line
+    }
+
+    /// Splits a synthesized line such as `type "hello" and press enter` into
+    /// standalone action clauses at `and` / `then` connectors outside quoted
+    /// strings. Returns nil unless the line yields at least two clauses and
+    /// every clause parses, so `parse` keeps rejecting the raw compound line.
+    public static func splitCompound(_ raw: String) -> [String]? {
+        let line = normalizedLine(raw)
+        guard !line.isEmpty else { return nil }
+        let chars = Array(line)
+        var parts: [String] = []
+        var current = ""
+        var inQuote = false
+        var escaped = false
+        var i = 0
+        while i < chars.count {
+            let c = chars[i]
+            if inQuote {
+                current.append(c)
+                if escaped {
+                    escaped = false
+                } else if c == "\\" {
+                    escaped = true
+                } else if c == "\"" {
+                    inQuote = false
+                }
+                i += 1
+                continue
+            }
+            if c == "\"" {
+                inQuote = true
+                current.append(c)
+                i += 1
+                continue
+            }
+            if c == " " || c == "\t" {
+                var j = i
+                while j < chars.count, chars[j] == " " || chars[j] == "\t" { j += 1 }
+                var k = j
+                while k < chars.count, chars[k].isLetter { k += 1 }
+                let word = String(chars[j..<k]).lowercased()
+                let boundary = k == chars.count || chars[k] == " " || chars[k] == "\t"
+                let clause = current.trimmingCharacters(in: .whitespaces)
+                if (word == "and" || word == "then"), boundary, !clause.isEmpty {
+                    parts.append(clause)
+                    current = ""
+                    i = k
+                    continue
+                }
+                current.append(contentsOf: chars[i..<j])
+                i = j
+                continue
+            }
+            current.append(c)
+            i += 1
+        }
+        let tail = current.trimmingCharacters(in: .whitespaces)
+        if !tail.isEmpty { parts.append(tail) }
+        guard parts.count >= 2 else { return nil }
+        for part in parts {
+            guard case .success = parse(part) else { return nil }
+        }
+        return parts
+    }
+
+    public static func parse(_ raw: String) -> Result<Action, ParseError> {
+        let line = normalizedLine(raw)
         guard !line.isEmpty else { return .failure(.empty) }
         guard let space = line.firstIndex(where: { $0 == " " || $0 == "\t" }) else {
             return parseVerbOnly(String(line))

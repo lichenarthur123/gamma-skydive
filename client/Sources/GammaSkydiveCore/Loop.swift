@@ -50,6 +50,7 @@ private final class StepContext {
     var usage: ChatUsage?
     var results: [ActionResult] = []
     var executedLines: [String] = []
+    var parseErrors: [String] = []
     var executedIntents: [String] = []
     var attemptedIntents: [String] = []
     var sessionActions: [String]
@@ -232,7 +233,24 @@ public final class Loop {
             var isRetry = false
             while true {
                 var attemptRequest = baseRequest
-                if isRetry { attemptRequest.temperature = 0 }
+                if isRetry {
+                    if ctx.parseErrors.isEmpty {
+                        attemptRequest.temperature = 0
+                    } else {
+                        // Rebuild from the updated history so the retry sees the
+                        // rejected lines and a generic correction hint.
+                        attemptRequest = PromptBuilder.stepRequest(
+                            task: task,
+                            caps: deps.caps.map(\.rawValue).sorted(),
+                            elements: table.wireLines,
+                            history: session.history,
+                            notes: retryNotes(with: parseRetryFeedback(ctx.parseErrors),
+                                              session: session),
+                            image: frame.jpeg,
+                            prompt: deps.config.prompt,
+                            temperature: 0)
+                    }
+                }
                 ctx.request = attemptRequest
                 var lineBuffer = CompletionLineBuffer()
                 ctx.finishReason = nil
@@ -307,7 +325,11 @@ public final class Loop {
                    ctx.pendingDone == nil, ctx.terminalFail == nil, !ctx.streamFailed, !isRetry
                 {
                     isRetry = true
-                    emit("empty reply: retrying with temperature 0")
+                    if ctx.parseErrors.isEmpty {
+                        emit("empty reply: retrying with temperature 0")
+                    } else {
+                        emit("parse_error: retrying with parse feedback and temperature 0")
+                    }
                     continue
                 }
                 break
@@ -547,8 +569,17 @@ public final class Loop {
         if ctx.stopActions { return .stopStream }
         let parsed = LineParser.parse(line)
         guard case .success(let action) = parsed else {
+            if let parts = LineParser.splitCompound(line) {
+                for part in parts {
+                    let outcome = await handleLine(part, context: ctx)
+                    if case .proceed = outcome { continue }
+                    return outcome
+                }
+                return .proceed
+            }
             var detail = "unparsable"
             if case .failure(let e) = parsed { detail = e.description }
+            ctx.parseErrors.append(detail)
             emit("parse_error: \(line)")
             ctx.session.append(history: HistoryItem(a: line, r: "parse_error: \(detail)"))
             return .proceed
@@ -957,6 +988,16 @@ public final class Loop {
     private func prepend(_ hint: String, to session: SessionState) {
         let base = session.notes.trimmingCharacters(in: .whitespacesAndNewlines)
         session.set(notes: base.isEmpty ? hint : hint + "；" + base)
+    }
+
+    private func retryNotes(with feedback: String, session: SessionState) -> String {
+        let base = session.notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        return base.isEmpty ? feedback : feedback + "；" + base
+    }
+
+    private func parseRetryFeedback(_ errors: [String]) -> String {
+        let details = errors.suffix(3).joined(separator: "；")
+        return "上一条输出无法解析（\(details)）。请严格按动作 DSL 逐行输出：每行一个完整动作（例如 click #N、type \"文本\"、press enter），不要输出解释性文字，也不要把多个动作写在同一行。"
     }
 
     private func makeGate(table: ElementTable, frame: Frame, executed: Int) -> GateContext {

@@ -309,7 +309,74 @@ func loopChecks() async {
         check.expect(h.session.history.last?.r.hasPrefix("parse_error") == true, "parse error history")
         check.expectEqual(recorder.records.count, 1, "parse error recorded")
         check.expectEqual(h.transport.requests.count, 2, "parse-only reply retries once")
-        check.expectEqual(h.transport.requests.last?.temperature, 0, "empty retry uses temperature 0")
+        check.expectEqual(h.transport.requests.first?.temperature, 0.1, "first parse attempt uses prompt temperature")
+        check.expectEqual(h.transport.requests.last?.temperature, 0, "parse retry uses temperature 0")
+        check.expect(h.transport.requests.first != h.transport.requests.last,
+                     "parse retry rebuilds a different request")
+        let retryText = userText(h.transport.requests.last)
+        check.expect(retryText.contains("parse_error: unknown verb: teleport"),
+                     "parse retry history carries the rejected line")
+        check.expect(retryText.contains("上一条输出无法解析"),
+                     "parse retry injects generic parse feedback")
+        check.expect(retryText.contains("每行一个完整动作"),
+                     "parse retry feedback restates one action per line")
+        check.expect(retryText.contains("任务：test") && retryText.contains("[elements]"),
+                     "parse retry keeps the step prompt")
+        check.expect(!h.session.notes.contains("无法解析"),
+                     "parse retry feedback is not persisted to session notes")
+        check.expectEqual(h.transport.requests.last?.messages.count, 2,
+                          "parse retry keeps request message shape")
+        check.expectEqual(h.transport.requests.last?.guidedGrammar, ActionsGrammar.ebnf,
+                          "parse retry keeps the action grammar")
+        for word in ["雪地", "落水", "企鹅", "墨水", "画布", "拱形桥", "缺口", "鱼", "小鱼", "桥", "杯"] {
+            check.expect(!retryText.contains(word), "parse retry feedback avoids case-specific word: \(word)")
+        }
+    }
+
+    do {
+        let h = makeLoop(actionEvents(["teleport #1"]), elements: [testElement(1)]) {
+            $0.loop.maxSteps = 1
+        }
+        h.transport.scripts = [
+            actionEvents(["teleport #1"]),
+            actionEvents(["click #1"]),
+        ]
+        _ = await h.loop.run(task: "test", session: h.session)
+        check.expectEqual(h.transport.requests.count, 2, "parse retry sends one rebuilt request")
+        check.expectEqual(h.runner.actions.map(\.verb), [Verb.click],
+                          "parse retry can recover with a valid action")
+        check.expect(h.session.history.contains { $0.r.hasPrefix("parse_error") },
+                     "recovered parse retry keeps the earlier parse_error history")
+        check.expectEqual(h.session.history.last?.r, "ok", "recovered parse retry records ok")
+    }
+
+    do {
+        let h = makeLoop(actionEvents(["type \"hello\" and press enter"]),
+                         elements: [testElement(1)]) {
+            $0.loop.maxSteps = 1
+        }
+        _ = await h.loop.run(task: "test", session: h.session)
+        check.expectEqual(h.runner.actions.map(\.verb), [Verb.type, Verb.press],
+                          "compound line splits into executable actions")
+        check.expectEqual(h.runner.actions.first?.text, "hello",
+                          "compound split keeps quoted type text")
+        check.expectEqual(h.runner.actions.last?.keys, ["enter"],
+                          "compound split keeps the press clause")
+        check.expectEqual(h.transport.requests.count, 1,
+                          "compound split succeeds without a retry")
+        check.expect(!h.session.history.contains { $0.r.hasPrefix("parse_error") },
+                     "compound split avoids parse_error history")
+    }
+
+    do {
+        let h = makeLoop(actionEvents(["type \"a and b\" and press enter"]), elements: [testElement(1)]) {
+            $0.loop.maxSteps = 1
+        }
+        _ = await h.loop.run(task: "test", session: h.session)
+        check.expectEqual(h.runner.actions.map(\.verb), [Verb.type, Verb.press],
+                          "quoted and still splits at the outer connector")
+        check.expectEqual(h.runner.actions.first?.text, "a and b",
+                          "quoted and stays inside the type text")
     }
 
     do {
@@ -941,6 +1008,10 @@ func loopChecks() async {
         check.expectEqual(calls, 1, "observation hook not called again on retry")
         check.expect(userText(h.transport.requests.first).contains("观察：游戏事件：go"),
                      "retry keeps the observation from the step prompt")
+        check.expect(userText(h.transport.requests.last).contains("观察：游戏事件：go"),
+                     "rebuilt retry request keeps the observation")
+        check.expect(userText(h.transport.requests.last).contains("上一条输出无法解析"),
+                     "rebuilt retry request carries parse feedback")
     }
 
     do {
