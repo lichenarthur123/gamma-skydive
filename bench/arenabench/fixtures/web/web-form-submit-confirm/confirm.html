@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh">
+<head><meta charset="utf-8"><title>提交确认</title></head>
+<body>
+<h1>提交成功</h1>
+<p id="summary">正在读取提交内容…</p>
+<script>
+(function () {
+  var p = new URLSearchParams(location.search);
+  var lines = [
+    "提交成功",
+    "姓名：" + (p.get("name") || "（未填写）"),
+    "类别：" + (p.get("topic") || "（未选择）"),
+    "同意条款：" + (p.get("agree") === "yes" ? "是" : "否")
+  ];
+  document.getElementById("summary").textContent = lines.join("；");
+})();
+</script>
+</body>
+</html>

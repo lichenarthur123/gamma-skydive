@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh">
+<head><meta charset="utf-8"><title>本地表单提交</title></head>
+<body>
+<h1>提交信息</h1>
+<p>填写姓名、选择类别并勾选同意条款后提交。</p>
+<form action="confirm.html" method="get">
+  <p><label for="name">姓名：</label><input type="text" id="name" name="name"></p>
+  <p><label for="topic">类别：</label>
+    <select id="topic" name="topic">
+      <option value="alpha">Alpha</option>
+      <option value="beta">Beta</option>
+      <option value="gamma">Gamma</option>
+    </select>
+  </p>
+  <p><label><input type="checkbox" id="agree" name="agree" value="yes"> 同意条款</label></p>
+  <p><button type="submit">提交</button></p>
+</form>
+</body>
+</html>
