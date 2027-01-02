@@ -127,6 +127,17 @@ func promptChecks() {
                  "verify rejects failed or unpassed settlement")
     check.expect(PromptBuilder.verifyText(task: "t", actions: ["click #1"]).contains("即使动作记录看起来完整也必须输出 reject"),
                  "verify does not trust a complete action log alone")
+    let verifyText = PromptBuilder.verifyText(task: "t", actions: ["click #1"])
+    check.expect(verifyText.contains("即使任务文本只要求看到结算或结果画面就停下"),
+                 "verify rejects unmet results even when task only asks to stop at results screen")
+    check.expect(verifyText.contains("任务要求达成的结果指标（如正确率）明显未达任务要求"),
+                 "verify rejects clearly unmet result metrics")
+    check.expect(verifyText.contains("仅展示得分 a/b（b 为满分或加分上限、任务未要求达到该分值）不能单独判为未完成"),
+                 "verify does not fail a done for a score below the maximum")
+    check.expect(verifyText.contains("输出 ok 必须引用截图或动作记录中的明确完成证据"),
+                 "verify ok requires explicit evidence")
+    check.expect(verifyText.contains("证据不足时输出 unknown"),
+                 "verify uses unknown when evidence is insufficient")
 
     var prompt = Config.Prompt()
     prompt.maxElements = 3

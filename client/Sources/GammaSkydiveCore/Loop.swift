@@ -320,6 +320,7 @@ public final class Loop {
             if let done = ctx.pendingDone {
                 var rejected = false
                 var guardRejected = false
+                let metricDone = DoneGuard.requiresSuccessEvidence(in: done.text)
                 if let negative = DoneGuard.negativeConclusion(in: done.text) {
                     emit("done guard: rejected (\(negative))")
                     session.append(history: HistoryItem(a: historyAction(done, table: table),
@@ -329,7 +330,10 @@ public final class Loop {
                     rejected = true
                     guardRejected = true
                     blockedDones += 1
-                } else if deps.config.loop.verifyBeforeDone {
+                } else if deps.config.loop.verifyBeforeDone || metricDone {
+                    if metricDone, !deps.config.loop.verifyBeforeDone {
+                        emit("done guard: metric done requires explicit verify")
+                    }
                     deps.source.markAction(at: deps.clock.now())
                     let after = deps.source.latest(after: deps.clock.now(), waitMs: 800) ?? frame
                     let before = ctx.lastActionFrame ?? frame
@@ -345,20 +349,33 @@ public final class Loop {
                         verdict = VerifyParser.parse(response.text)
                         switch verdict {
                         case .none:
-                            emit("verify skipped: no verdict")
+                            emit(metricDone ? "verify failed: no verdict" : "verify skipped: no verdict")
                         case .some(.ok(_)):
                             emit("verify ok")
                         case .some(.reject(let reason)):
                             emit("verify failed: \(reason)")
-                        case .some(.unknown(_)):
-                            emit("verify skipped: no verdict")
+                        case .some(.unknown(let reason)):
+                            emit(metricDone ? "verify failed: \(reason)" : "verify skipped: no verdict")
                         }
                     } catch {
                         emit("verify error: \(error)")
-                        emit("verify skipped: request failed")
+                        emit(metricDone ? "verify failed: request failed" : "verify skipped: request failed")
                         verdict = nil
                     }
-                    if case .reject(let reason)? = verdict {
+                    var rejectionReason: String?
+                    switch verdict {
+                    case .reject(let reason)?:
+                        rejectionReason = reason
+                    case .unknown(let reason)? where metricDone:
+                        rejectionReason = reason.isEmpty
+                            ? "结果指标缺少明确成功证据"
+                            : "结果指标缺少明确成功证据（\(reason)）"
+                    case .none where metricDone:
+                        rejectionReason = "结果指标缺少明确成功证据"
+                    default:
+                        break
+                    }
+                    if let reason = rejectionReason {
                         session.append(history: HistoryItem(a: historyAction(done, table: table),
                                                             r: "FAILED: verify_failed"))
                         let lowerTask = task.lowercased()
